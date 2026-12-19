@@ -1,4 +1,4 @@
-# Codex Split Chat
+# <img src="media/icon.png" width="48" height="48" align="middle" alt=""> Codex Split Chat
 
 **在 VS Code 右侧栏同时打开 1–4 个 Codex 会话，边看代码，边对照回复。**
 
