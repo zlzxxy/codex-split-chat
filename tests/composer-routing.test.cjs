@@ -124,6 +124,8 @@ async function main() {
   board.post({ type: 'layoutReady' });
   assert.deepEqual(board.layout().open, firstTwo);
   assert.equal(board.layout().direction, 'vertical');
+  board.post({ type: 'layoutDirection', direction: 'grid' });
+  assert.equal(board.layout().direction, 'vertical');
   for (let i = 0; i < 3; i++) board.post({ type: 'addPane' });
   assert.deepEqual(board.layout().open, allFour);
   const [upper, lower, third, fourth] = allFour.map(board.pane);
@@ -154,8 +156,11 @@ async function main() {
   assert([upper, lower, third, fourth].every((pane) => pane.render().running));
   board.post({ type: 'layoutDirection', direction: 'horizontal' });
   assert.equal(board.layout().direction, 'horizontal');
+  board.post({ type: 'layoutDirection', direction: 'grid' });
+  assert.equal(board.layout().direction, 'grid');
   fourth.post({ type: 'closePane' });
   assert.deepEqual(board.layout().open, allFour);
+  assert.equal(board.layout().direction, 'grid');
   nextEvents.get('second')();
   await wait(65);
   assert.equal(upper.render().running, true);
@@ -212,20 +217,30 @@ async function main() {
   assert.equal(turn[1].effort, 'high');
   assert.equal(stored.get('codexDual.upper').composer.model, model.model);
   assert.deepEqual(lower.render().items.map(({ text }) => text), ['Lower Original', 'stream-second']);
-  for (const pane of [fourth, third, lower, upper]) pane.post({ type: 'closePane' });
+  fourth.post({ type: 'closePane' });
+  assert.equal(board.layout().direction, 'horizontal');
+  board.post({ type: 'layoutDirection', direction: 'grid' });
+  assert.equal(board.layout().direction, 'horizontal');
+  for (const pane of [third, lower, upper]) pane.post({ type: 'closePane' });
   assert.deepEqual(board.layout().open, ['codexDual.upper']);
   board.post({ type: 'addPane' });
   assert.deepEqual(board.layout().open, firstTwo);
   lower.post({ type: 'ready' });
   await wait(65);
   assert.equal(lower.render().title, 'Lower Original');
+  board.post({ type: 'addPane' });
+  board.post({ type: 'addPane' });
+  board.post({ type: 'layoutDirection', direction: 'vertical' });
+  board.post({ type: 'layoutDirection', direction: 'grid' });
   subscriptions[0].dispose();
   activate(context);
   const restored = webview();
   restored.post({ type: 'layoutReady' });
-  assert.deepEqual(restored.layout().open, firstTwo);
-  assert.equal(restored.layout().direction, 'horizontal');
-  console.log('通过：支持一至四个面板、横竖排列与布局恢复，四个会话的消息及历史各自独立。');
+  assert.deepEqual(restored.layout().open, allFour);
+  assert.equal(restored.layout().direction, 'grid');
+  restored.pane('codexDual.fourth').post({ type: 'closePane' });
+  assert.equal(restored.layout().direction, 'vertical');
+  console.log('通过：四面板消息独立，横排、竖排和 2×2 可切换，布局可恢复并按面板数量回退。');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

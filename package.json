@@ -1,8 +1,8 @@
 {
   "name": "codex-dual-sidebar",
   "displayName": "Codex Split Chat",
-  "description": "在 VS Code 右侧栏横排或竖排最多四个独立的 Codex 会话面板。",
-  "version": "0.3.0",
+  "description": "在 VS Code 右侧栏打开最多四个独立的 Codex 会话，支持横排、竖排和 2×2 布局。",
+  "version": "0.3.1",
   "publisher": "local-tools",
   "engines": { "vscode": "^1.106.0" },
   "categories": ["Other"],

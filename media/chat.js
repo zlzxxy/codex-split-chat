@@ -5,6 +5,7 @@ const template = document.getElementById('pane-template');
 const add = document.getElementById('add-pane');
 const vertical = document.getElementById('vertical');
 const horizontal = document.getElementById('horizontal');
+const grid = document.getElementById('grid');
 const restored = vscode.getState() || {};
 const drafts = new Map((restored.panes || []).map(([id, entries]) => [id, new Map(entries)]));
 if (restored.drafts && !drafts.has('codexDual.upper')) drafts.set('codexDual.upper', new Map(restored.drafts));
@@ -25,6 +26,9 @@ function applyLayout({ open, direction, limit }) {
   layout.dataset.direction = direction;
   vertical.setAttribute('aria-pressed', String(direction === 'vertical'));
   horizontal.setAttribute('aria-pressed', String(direction === 'horizontal'));
+  grid.setAttribute('aria-pressed', String(direction === 'grid'));
+  grid.disabled = open.length !== limit;
+  grid.title = grid.disabled ? `打开 ${limit} 个面板后可用` : '两行两列';
   add.disabled = open.length >= limit;
   add.title = add.disabled ? `最多打开 ${limit} 个面板` : '添加会话面板';
 
@@ -139,6 +143,7 @@ function createSeparator(before, after) {
 
 vertical.addEventListener('click', () => post('layoutDirection', { direction: 'vertical' }));
 horizontal.addEventListener('click', () => post('layoutDirection', { direction: 'horizontal' }));
+grid.addEventListener('click', () => post('layoutDirection', { direction: 'grid' }));
 add.addEventListener('click', () => post('addPane'));
 
 window.addEventListener('message', ({ data }) => {

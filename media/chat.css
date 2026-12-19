@@ -30,6 +30,15 @@ body {
 .layout-buttons [aria-pressed="true"]:hover { background: var(--vscode-button-hoverBackground); }
 .pane-layout { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
 .pane-layout[data-direction="horizontal"] { flex-direction: row; }
+.pane-layout[data-direction="grid"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(148px, 1fr));
+  grid-template-rows: repeat(2, minmax(170px, 1fr));
+  gap: 6px;
+  background: var(--vscode-widget-border, var(--vscode-sideBar-background));
+}
+.pane-layout[data-direction="grid"] > .chat-pane { background: var(--vscode-sideBar-background); }
+.pane-layout[data-direction="grid"] > .split-handle { display: none; }
 
 .chat-pane {
   display: grid;

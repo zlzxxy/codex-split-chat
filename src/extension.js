@@ -529,7 +529,9 @@ class Sidebar {
     const saved = context.workspaceState.get(LAYOUT_KEY);
     const open = Array.isArray(saved?.open) ? [...new Set(saved.open.filter((id) => this.panes.has(id)))] : [];
     this.open = open.length ? open : PANE_IDS.slice(0, 2);
-    this.direction = saved?.direction === 'horizontal' ? 'horizontal' : 'vertical';
+    const lastLinear = saved?.direction === 'grid' ? saved.lastLinear : saved?.direction;
+    this.lastLinear = lastLinear === 'horizontal' ? 'horizontal' : 'vertical';
+    this.direction = saved?.direction === 'grid' && this.open.length === PANE_IDS.length ? 'grid' : this.lastLinear;
     this.view = null;
     this.ready = false;
     this.server.on('notification', ({ method, params = {} }) => {
@@ -576,11 +578,19 @@ class Sidebar {
         this.ready = true;
         this.publishLayout();
         break;
-      case 'layoutDirection':
-        if (message.direction !== 'horizontal' && message.direction !== 'vertical') return;
-        this.direction = message.direction;
+      case 'layoutDirection': {
+        const { direction } = message;
+        if (direction === 'grid') {
+          if (this.open.length !== PANE_IDS.length) return;
+        } else if (direction === 'horizontal' || direction === 'vertical') {
+          this.lastLinear = direction;
+        } else {
+          return;
+        }
+        this.direction = direction;
         await this.saveLayout();
         break;
+      }
       case 'addPane': {
         const id = PANE_IDS.find((candidate) => !this.open.includes(candidate));
         if (!id) return;
@@ -594,6 +604,7 @@ class Sidebar {
         if (!pane || this.open.length === 1 || !this.open.includes(pane.id) || pane.run || pane.loading || pane.picking) return;
         pane.detach();
         this.open = this.open.filter((id) => id !== pane.id);
+        if (this.direction === 'grid') this.direction = this.lastLinear;
         if (pane.resumed) {
           pane.resumed = false;
           void this.server.request('thread/unsubscribe', { threadId: pane.idOfThread }).catch(() => {});
@@ -615,7 +626,9 @@ class Sidebar {
 
   saveLayout() {
     this.publishLayout();
-    return this.context.workspaceState.update(LAYOUT_KEY, { open: [...this.open], direction: this.direction });
+    return this.context.workspaceState.update(LAYOUT_KEY, {
+      open: [...this.open], direction: this.direction, lastLinear: this.lastLinear
+    });
   }
 
   paneForThread(threadId) {
@@ -705,9 +718,11 @@ function viewHtml(webview, media) {
 </head>
 <body>
   <div class="layout-toolbar">
-    <div class="layout-buttons" role="group" aria-label="排列方向">
+    <div class="layout-buttons" role="group" aria-label="排列方式">
       <button id="vertical" class="secondary" type="button" title="上下排列" aria-pressed="true">竖排</button>
       <button id="horizontal" class="secondary" type="button" title="左右排列" aria-pressed="false">横排</button>
+      <button id="grid" class="secondary" type="button" title="打开四个面板后可用"
+        aria-label="2×2 布局" aria-pressed="false" disabled>2×2</button>
     </div>
     <button id="add-pane" class="secondary" type="button" disabled>＋ 添加面板</button>
   </div>
