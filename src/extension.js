@@ -816,6 +816,8 @@ function viewHtml(webview, media) {
           aria-haspopup="dialog" aria-expanded="false"><span data-part="title">选择会话</span><span aria-hidden="true">⌄</span></button>
         <button class="icon-button" data-part="refresh" type="button" aria-label="刷新历史" title="刷新历史" hidden>↻</button>
         <button class="icon-button" data-part="new" type="button" aria-label="新建会话" title="新建会话">＋</button>
+        <button class="icon-button" data-part="maximize" type="button" aria-label="放大会话面板"
+          title="放大会话面板" aria-pressed="false" disabled>⤢</button>
         <button class="icon-button" data-part="close" type="button" aria-label="关闭面板" title="关闭面板">×</button>
       </header>
       <section data-part="transcript" tabindex="0" aria-label="聊天记录">

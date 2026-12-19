@@ -12,6 +12,7 @@ if (restored.drafts && !drafts.has('codexDual.upper')) drafts.set('codexDual.upp
 const sizes = restored.sizes || {};
 const views = new Map();
 let order = [];
+let expandedPane = null;
 
 function post(type, properties = {}) {
   vscode.postMessage({ type, ...properties });
@@ -19,6 +20,30 @@ function post(type, properties = {}) {
 
 function saveViewState() {
   vscode.setState({ panes: [...drafts].map(([id, entries]) => [id, [...entries]]), sizes });
+}
+
+function applyPaneVisibility() {
+  for (const [id, { chat, maximize }] of views) {
+    const expanded = expandedPane?.id === id;
+    chat.setTemporarilyHidden(Boolean(expandedPane) && !expanded);
+    const label = expanded ? '恢复原布局' : '放大会话面板';
+    maximize.textContent = expanded ? '⤡' : '⤢';
+    maximize.title = label;
+    maximize.setAttribute('aria-label', label);
+    maximize.setAttribute('aria-pressed', String(expanded));
+    maximize.disabled = order.length < 2;
+  }
+  layout.toggleAttribute('data-expanded-pane', Boolean(expandedPane));
+  for (const { chat } of views.values()) chat.restoreTranscriptScroll();
+}
+
+function expandPane(id) {
+  if (id && (order.length < 2 || !views.has(id))) return;
+  const previous = expandedPane;
+  if (id === (previous?.id || null)) return;
+  expandedPane = id ? { id, left: previous?.left ?? layout.scrollLeft, top: previous?.top ?? layout.scrollTop } : null;
+  applyPaneVisibility();
+  if (!expandedPane && previous) layout.scrollTo(previous.left, previous.top);
 }
 
 function applyLayout({ open, direction, limit }) {
@@ -49,7 +74,9 @@ function applyLayout({ open, direction, limit }) {
       const chat = mountChatPane(root, id, drafts.get(id), saveViewState, (type, payload) => {
         post(type, { ...payload, paneId: id });
       });
-      views.set(id, { root, chat });
+      const maximize = root.querySelector('[data-part="maximize"]');
+      maximize.addEventListener('click', () => expandPane(expandedPane?.id === id ? null : id));
+      views.set(id, { root, chat, maximize });
       added.push(id);
     }
     const view = views.get(id);
@@ -73,6 +100,8 @@ function applyLayout({ open, direction, limit }) {
   for (const separator of layout.querySelectorAll('.split-handle')) {
     separator.setAttribute('aria-orientation', direction === 'horizontal' ? 'vertical' : 'horizontal');
   }
+  if (expandedPane && (open.length < 2 || !open.includes(expandedPane.id))) expandPane(null);
+  else applyPaneVisibility();
   for (const id of added) post('ready', { paneId: id });
 }
 
@@ -142,14 +171,25 @@ function createSeparator(before, after) {
   return handle;
 }
 
-vertical.addEventListener('click', () => post('layoutDirection', { direction: 'vertical' }));
-horizontal.addEventListener('click', () => post('layoutDirection', { direction: 'horizontal' }));
-grid.addEventListener('click', () => post('layoutDirection', { direction: 'grid' }));
-add.addEventListener('click', () => post('addPane'));
+for (const [button, direction] of [[vertical, 'vertical'], [horizontal, 'horizontal'], [grid, 'grid']]) {
+  button.addEventListener('click', () => {
+    expandPane(null);
+    post('layoutDirection', { direction });
+  });
+}
+add.addEventListener('click', () => {
+  expandPane(null);
+  post('addPane');
+});
 
 window.addEventListener('message', ({ data }) => {
   if (data?.type === 'layout') applyLayout(data);
-  else views.get(data?.paneId)?.chat.receive(data);
+  else {
+    const view = views.get(data?.paneId);
+    if (!view) return;
+    if (data.type === 'appendEditorSelection' && expandedPane && expandedPane.id !== data.paneId) expandPane(null);
+    view.chat.receive(data);
+  }
 });
 
 post('layoutReady');

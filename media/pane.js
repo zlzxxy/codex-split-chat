@@ -36,6 +36,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
   let nextMenuRequest = 0;
   let activeMenu = null;
   let canClose = false;
+  let hiddenScroll = null;
 
   refresh.addEventListener('click', () => post('refresh'));
   newChat.addEventListener('click', () => post('new'));
@@ -354,7 +355,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
 
   function render(next) {
     const changedThread = snapshot?.threadId !== next.threadId;
-    const wasNearBottom = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 45;
+    const wasNearBottom = !root.hidden && nearTranscriptBottom();
     const first = messages.firstElementChild;
     const anchorOffset = first?.getBoundingClientRect().top;
     const prepended = first && next.items.some((item) => item.id === first.dataset.id) &&
@@ -382,11 +383,33 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     renderComposer(next.composer);
     syncComposer();
     positionComposerMenu();
+    if (root.hidden) return;
     if (!changedThread && prepended && first.isConnected) {
       transcript.scrollTop += first.getBoundingClientRect().top - anchorOffset;
     } else if (changedThread || wasNearBottom) {
       transcript.scrollTop = transcript.scrollHeight;
     }
+  }
+
+  function nearTranscriptBottom() {
+    return transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 45;
+  }
+
+  function setTemporarilyHidden(hidden) {
+    if (hidden === root.hidden) return;
+    if (hidden) {
+      hiddenScroll = { top: transcript.scrollTop, atBottom: nearTranscriptBottom(), threadId: snapshot?.threadId };
+      closeComposerMenu(false);
+    }
+    root.hidden = hidden;
+  }
+
+  function restoreTranscriptScroll() {
+    if (root.hidden || !hiddenScroll) return;
+    const previous = hiddenScroll;
+    hiddenScroll = null;
+    transcript.scrollTop = previous.atBottom || previous.threadId !== snapshot?.threadId
+      ? transcript.scrollHeight : previous.top;
   }
 
   function syncMessages(items) {
@@ -538,6 +561,8 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
 
   return {
     receive,
+    setTemporarilyHidden,
+    restoreTranscriptScroll,
     setCanClose(value) {
       canClose = value;
       close.title = value ? '关闭面板' : '至少保留一个面板';
