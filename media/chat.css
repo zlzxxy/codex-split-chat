@@ -192,6 +192,19 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown-table [data-align="right"] { text-align: right; }
 .activity { margin: 0 4px; color: var(--vscode-descriptionForeground); font-size: .88em; }
 .activity summary, .request summary { cursor: pointer; }
+.file-change-list { margin: 4px 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.file-change-list li { margin: 2px 0; }
+.file-diff-link {
+  max-width: 100%;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vscode-textLink-foreground);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.file-diff-link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .error { color: var(--vscode-errorForeground); }
 
 .footer { min-height: 0; overflow: auto; padding: 0 8px 7px; }

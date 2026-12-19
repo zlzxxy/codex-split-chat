@@ -1,4 +1,5 @@
 const { basename } = require('node:path');
+const { describeFileChanges } = require('./file-diff');
 
 function contentText(content) {
   if (typeof content === 'string') return content;
@@ -21,8 +22,10 @@ function displayItem(item, turnId) {
     return { id, kind: 'activity', title: `命令 · ${itemStatus(item.status)}`, text };
   }
   if (item.type === 'fileChange') {
-    const text = (item.changes || []).map((change) => change.path).join('\n');
-    return { id, kind: 'activity', title: `文件改动 · ${itemStatus(item.status)}`, text };
+    const fileChanges = item.changes || [];
+    const files = describeFileChanges(fileChanges);
+    const text = files.map((file) => file.path).join('\n');
+    return { id, kind: 'activity', title: `文件改动 · ${itemStatus(item.status)}`, text, files, fileChanges };
   }
   if (item.type === 'mcpToolCall' || item.type === 'dynamicToolCall') {
     const text = [item.server || item.namespace, item.tool].filter(Boolean).join(' / ');

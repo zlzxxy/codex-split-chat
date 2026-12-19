@@ -12,6 +12,11 @@ const commands = new Map();
 const commandCalls = [];
 const shownFiles = [];
 const externalFiles = [];
+const diffProviders = new Map();
+const historicalChange = {
+  id: 'recorded-change', type: 'fileChange', status: 'completed',
+  changes: [{ path: 'recorded.js', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old recorded\n+new recorded\n' }]
+};
 const model = {
   model: 'fake-code',
   displayName: 'Fixture Code',
@@ -33,7 +38,10 @@ const threads = [
   { id: 'outside', name: 'Outside Workspace', cwd: 'C:\\other' }
 ];
 const api = {
-  Uri: { joinPath: join, file: (fsPath) => ({ fsPath }) },
+  Uri: {
+    joinPath: join, file: (fsPath) => ({ fsPath }),
+    from: ({ scheme, path }) => ({ scheme, path, toString: () => scheme + ':' + path })
+  },
   FileType: { File: 1 },
   Position: class {
     constructor(line, character) { Object.assign(this, { line, character }); }
@@ -47,7 +55,12 @@ const api = {
     workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\demo' } }],
     asRelativePath: () => 'src/fixture.js',
     fs: { stat: async () => ({ type: 1 }) },
-    openTextDocument: async (uri) => ({ uri, validatePosition: (position) => position })
+    openTextDocument: async (uri) => ({ uri, validatePosition: (position) => position }),
+    registerTextDocumentContentProvider: (scheme, provider) => {
+      diffProviders.set(scheme, provider);
+      return { dispose() {} };
+    },
+    onDidCloseTextDocument: () => ({ dispose() {} })
   },
   commands: {
     registerCommand: (id, callback) => { commands.set(id, callback); },
@@ -84,9 +97,11 @@ AppServer.prototype.request = async function (method, params) {
     }
     case 'thread/read':
     case 'thread/resume': return { thread };
-    case 'thread/turns/list': return {
-      data: [{ id: 'history', items: [{ id: 'reuse-this-id', type: 'agentMessage', text: thread.name }] }]
-    };
+    case 'thread/turns/list': {
+      const items = [{ id: 'reuse-this-id', type: 'agentMessage', text: thread.name }];
+      if (thread.id === 'third') items.push(historicalChange);
+      return { data: [{ id: 'history', items }] };
+    }
     case 'turn/start': {
       const turn = { id: 'live', status: 'inProgress', items: [] };
       nextEvents.set(thread.id, () => {
@@ -187,6 +202,18 @@ async function main() {
   fourth.post({ type: 'ready' });
   await selectSession(third, 10, 'third');
   await selectSession(fourth, 10, 'fourth');
+  const changeItem = third.render().items.find((item) => item.id === 'history/recorded-change');
+  assert.deepEqual(changeItem.files, [{ index: 0, path: 'recorded.js', destination: '', canCompare: true }]);
+  assert.equal(changeItem.fileChanges, undefined);
+  upper.post({ type: 'openFileDiff', threadId: 'third', itemId: changeItem.id, index: 0 });
+  await wait(0);
+  assert(!commandCalls.some(([id]) => id === 'vscode.diff'));
+  third.post({ type: 'openFileDiff', threadId: 'third', itemId: changeItem.id, index: 0 });
+  await wait(0);
+  const [, left, right, title] = commandCalls.find(([id]) => id === 'vscode.diff');
+  assert.match(title, /recorded\.js · Codex 改动片段/);
+  assert.match(diffProviders.get(left.scheme).provideTextDocumentContent(left), /old recorded/);
+  assert.match(diffProviders.get(right.scheme).provideTextDocumentContent(right), /new recorded/);
   assert.deepEqual(commandCalls.filter(([id]) => id === 'setContext').at(-1),
     ['setContext', 'codexDual.paneCount', 4]);
   const codeFile = join(__dirname, 'fixture.js');
@@ -243,6 +270,21 @@ async function main() {
   fourth.post({ type: 'send', text: 'fourth prompt' });
   await wait(65);
   assert([upper, lower, third, fourth].every((pane) => pane.render().running));
+  const sidebar = subscriptions[0];
+  const approval = { threadId: 'third', turnId: 'live', itemId: 'pending-change' };
+  const change = { path: 'approval.js', kind: { type: 'update' }, diff: '@@ proposed\n-old\n+new\n' };
+  sidebar.server.emit('notification', { method: 'item/started', params: {
+    ...approval, item: { id: approval.itemId, type: 'fileChange', status: 'inProgress', changes: [change] }
+  } });
+  sidebar.server.emit('serverRequest', { id: 8, method: 'item/fileChange/requestApproval', params: approval }, {});
+  await wait(65);
+  const pending = third.render().requests[0];
+  assert.equal(pending.fileChangeId, 'live/pending-change');
+  assert.equal(pending.files[0].path, 'approval.js');
+  third.post({ type: 'openFileDiff', threadId: 'third', itemId: pending.fileChangeId, index: 0 });
+  await wait(0);
+  assert.match(commandCalls.filter(([id]) => id === 'vscode.diff').at(-1)[3], /approval\.js/);
+  assert.equal(third.render().requests[0].id, pending.id);
   const existingTurn = backendCalls.find(([method, params]) => method === 'turn/start' && params.threadId === 'first')[1];
   assert.equal(existingTurn.model, model.model);
   assert.equal(existingTurn.effort, 'high');
@@ -265,7 +307,8 @@ async function main() {
   await wait(65);
   assert.deepEqual(upper.render().items.map(({ text }) => text), ['Upper Original', 'stream-first']);
   assert.deepEqual(lower.render().items.map(({ text }) => text), ['Lower Original', 'stream-second']);
-  assert.deepEqual(third.render().items.map(({ text }) => text), ['Third Original', 'stream-third']);
+  assert.deepEqual(third.render().items.filter(({ kind }) => kind === 'agent').map(({ text }) => text),
+    ['Third Original', 'stream-third']);
   assert.deepEqual(fourth.render().items.map(({ text }) => text), ['Fourth Original', 'stream-fourth']);
   assert.equal(stored.get('codexDual.lower'), 'second');
   assert.deepEqual(backendCalls.filter(([method]) => method === 'turn/start').map(([, params]) => {

@@ -417,11 +417,12 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     let cursor = messages.firstChild;
     for (const item of items) {
       let record = messageNodes.get(item.id);
-      if (!record || record.item.kind !== item.kind) {
+      const hasFiles = Boolean(item.files?.length);
+      if (!record || record.item.kind !== item.kind || hasFiles !== Boolean(record.item.files?.length)) {
         record?.node.remove();
         const node = document.createElement(item.kind === 'activity' ? 'details' : 'article');
         const label = document.createElement(item.kind === 'activity' ? 'summary' : 'div');
-        const content = document.createElement(item.kind === 'activity' ? 'pre' : 'div');
+        const content = document.createElement(item.kind === 'activity' && !hasFiles ? 'pre' : 'div');
         node.className = 'message ' + item.kind;
         node.dataset.id = item.id;
         label.className = 'message-title';
@@ -431,7 +432,16 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
         if (!cursor?.isConnected) cursor = null;
       }
       if (record.item.title !== item.title) record.label.textContent = item.title;
-      if (record.item.text !== item.text) {
+      if (hasFiles) {
+        const prior = record.item.files;
+        if (prior?.length !== item.files.length || item.files.some((file, index) => {
+          const previous = prior[index];
+          return file.index !== previous.index || file.path !== previous.path ||
+            file.destination !== previous.destination || file.canCompare !== previous.canCompare;
+        })) {
+          record.content.replaceChildren(fileChangeList(item.files, item.id));
+        }
+      } else if (record.item.text !== item.text) {
         if (item.kind === 'agent') renderChatMarkdown(record.content, item.text, (target) => post('openFile', { target }));
         else record.content.textContent = item.text;
       }
@@ -444,6 +454,30 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
       messageNodes.get(id).node.remove();
       messageNodes.delete(id);
     }
+  }
+
+  function fileChangeList(files, itemId) {
+    const threadId = snapshot.threadId;
+    const list = document.createElement('ul');
+    list.className = 'file-change-list';
+    for (const file of files) {
+      const row = document.createElement('li');
+      const filename = file.destination ? `${file.path} → ${file.destination}` : file.path;
+      if (file.canCompare) {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'file-diff-link';
+        open.textContent = filename;
+        open.title = '查看差异 · ' + filename;
+        open.addEventListener('click', () => post('openFileDiff', { threadId, itemId, index: file.index }));
+        row.append(open);
+      } else {
+        row.textContent = filename;
+        row.title = '这条记录没有可比较的文本补丁';
+      }
+      list.append(row);
+    }
+    return list;
   }
 
   function syncRequests(items) {
@@ -468,6 +502,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     const label = document.createElement('strong');
     label.textContent = request.title;
     form.append(label);
+    if (request.files?.length) form.append(fileChangeList(request.files, request.fileChangeId));
     if (request.detail) {
       const details = document.createElement('details');
       details.open = true;

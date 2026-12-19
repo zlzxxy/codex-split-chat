@@ -6,6 +6,7 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { AppServer } = require('./app-server');
 const { displayItem, loadHistory, threadTitle } = require('./history');
 const { resolveFileLink, formatEditorSelection } = require('./editor-context');
+const { describeFileChanges, FileDiffDocuments } = require('./file-diff');
 
 const ALL_SOURCES = ['vscode', 'cli', 'appServer'];
 const APPROVAL_COMMAND = 'item/commandExecution/requestApproval';
@@ -157,7 +158,18 @@ class ChatPane {
       case 'openFile':
         await this.openFile(message.target);
         break;
+      case 'openFileDiff':
+        await this.openFileDiff(message);
+        break;
     }
+  }
+
+  async openFileDiff({ threadId, itemId, index }) {
+    if (threadId !== this.idOfThread || !Number.isSafeInteger(index) || index < 0) return;
+    const change = this.items.find(({ id }) => id === itemId)?.fileChanges?.[index];
+    if (!change) return;
+    const opened = await this.controller.fileDiffs.open(`${threadId}/${itemId}/${index}`, change);
+    if (!opened) void vscode.window.showInformationMessage('这一条文件改动没有可比较的文本补丁。');
   }
 
   async openFile(target) {
@@ -523,6 +535,8 @@ class ChatPane {
       request.detail = (item?.changes || []).map((change) => [change.path, change.diff].filter(Boolean).join('\n')).join('\n\n');
       request.detail ||= params.grantRoot || '';
       request.canAccept = Boolean(item?.changes?.length);
+      request.fileChangeId = `${params.turnId}/${params.itemId}`;
+      request.files = describeFileChanges(item?.changes || []);
     } else if (method === APPROVAL_PERMISSIONS) {
       request.title = '授予本轮所请求的权限？';
       request.detail = JSON.stringify(params.permissions, null, 2);
@@ -591,8 +605,8 @@ class ChatPane {
     if (this.frame || !this.ready) return;
     this.frame = setTimeout(() => {
       this.frame = null;
-      const requests = Array.from(this.requests.values(), ({ id, title, detail, questions, canAccept }) => {
-        return { id, title, detail, questions, canAccept };
+      const requests = Array.from(this.requests.values(), ({ id, title, detail, questions, canAccept, fileChangeId, files }) => {
+        return { id, title, detail, questions, canAccept, fileChangeId, files };
       });
       const effort = this.composer.effort || this.thread?.reasoningEffort;
       this.post({
@@ -600,7 +614,11 @@ class ChatPane {
         threadId: this.idOfThread || '',
         title: this.thread ? threadTitle(this.thread) : '选择会话',
         cwd: this.thread?.cwd || '',
-        items: this.items,
+        items: this.items.map((item) => {
+          if (!item.fileChanges) return item;
+          const { fileChanges, ...summary } = item;
+          return summary;
+        }),
         older: Boolean(this.cursor),
         error: this.error,
         loading: this.loading,
@@ -622,8 +640,9 @@ class ChatPane {
 }
 
 class Sidebar {
-  constructor(context) {
+  constructor(context, fileDiffs) {
     this.context = context;
+    this.fileDiffs = fileDiffs;
     this.output = vscode.window.createOutputChannel('Codex Split Chat');
     this.server = new AppServer(findCodex, this.output);
     this.panes = new Map(PANE_IDS.map((id) => [id, new ChatPane(this, id)]));
@@ -854,8 +873,9 @@ function viewHtml(webview, media) {
 }
 
 function activate(context) {
-  const sidebar = new Sidebar(context);
-  context.subscriptions.push(sidebar);
+  const fileDiffs = new FileDiffDocuments(vscode);
+  const sidebar = new Sidebar(context, fileDiffs);
+  context.subscriptions.push(sidebar, fileDiffs);
   sidebar.updatePaneCount();
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(VIEW_ID, sidebar, {
     webviewOptions: { retainContextWhenHidden: true }
