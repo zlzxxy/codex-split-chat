@@ -6,7 +6,6 @@ const { AppServer } = require('../src/app-server');
 
 const nextEvents = new Map();
 const providers = new Map();
-const picked = ['first', 'second', 'third', 'fourth'];
 const stored = new Map();
 const backendCalls = [];
 const model = {
@@ -21,23 +20,18 @@ const threads = [
   { id: 'first', name: 'Upper Original', cwd: 'C:\\demo' },
   { id: 'second', name: 'Lower Original', cwd: 'C:\\demo' },
   { id: 'third', name: 'Third Original', cwd: 'C:\\demo' },
-  { id: 'fourth', name: 'Fourth Original', cwd: 'C:\\demo' }
+  { id: 'fourth', name: 'Fourth Original', cwd: 'C:\\demo' },
+  { id: 'outside', name: 'Outside Workspace', cwd: 'C:\\other' }
 ];
 const api = {
   Uri: { joinPath: join },
   extensions: { getExtension() {} },
-  workspace: { workspaceFolders: [] },
+  workspace: { workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\demo' } }] },
   commands: { registerCommand() {} },
   window: {
     createOutputChannel: () => ({ dispose() {} }),
     registerWebviewViewProvider: (id, pane) => { providers.set(id, pane); },
-    showQuickPick: async (items, settings) => {
-      assert.match(settings.title, /^为面板 [1-4] 选择会话$/, 'Only session selection should use a window-level picker');
-      const id = picked.shift();
-      assert(items.some((item) => item.thread?.id === id));
-      if (id === 'second') assert(!items.some((item) => item.thread?.id === 'first'));
-      return items.find((item) => item.thread?.id === id);
-    }
+    showQuickPick: () => { throw new Error('Session selection should stay in its pane'); }
   }
 };
 const load = Module._load;
@@ -48,7 +42,13 @@ AppServer.prototype.request = async function (method, params) {
   backendCalls.push([method, params]);
   const thread = threads.find(({ id }) => id === params.threadId);
   switch (method) {
-    case 'thread/list': return { data: threads.filter(({ id }) => !params.excludedThreadIds?.includes(id)) };
+    case 'thread/list': {
+      const matching = threads.filter(({ id, cwd }) => !params.excludedThreadIds?.includes(id) &&
+        (!params.cwd || params.cwd.includes(cwd)));
+      const offset = Number(params.cursor || 0);
+      const end = offset + 2;
+      return { data: matching.slice(offset, end), nextCursor: end < matching.length ? String(end) : null };
+    }
     case 'thread/unsubscribe': return {};
     case 'model/list': return { data: [model, alternate] };
     case 'thread/start': {
@@ -83,6 +83,7 @@ function webview() {
   let layout;
   const rendered = new Map();
   const options = new Map();
+  const sessions = new Map();
   providers.get('codexDual.upper').resolveWebviewView({
     webview: {
       asWebviewUri: (uri) => uri,
@@ -91,6 +92,7 @@ function webview() {
         if (message.type === 'layout') layout = message;
         if (message.type === 'render') rendered.set(message.paneId, message);
         if (message.type === 'composerOptions') options.set(message.paneId, message);
+        if (message.type === 'sessionOptions') sessions.set(message.paneId, message);
         return true;
       }
     },
@@ -102,7 +104,8 @@ function webview() {
     pane: (id) => ({
       post: (message) => handler({ ...message, paneId: id }),
       render: () => rendered.get(id),
-      options: () => options.get(id)
+      options: () => options.get(id),
+      sessions: () => sessions.get(id)
     })
   };
 }
@@ -131,16 +134,30 @@ async function main() {
   const [upper, lower, third, fourth] = allFour.map(board.pane);
   upper.post({ type: 'ready' });
   lower.post({ type: 'ready' });
-  upper.post({ type: 'choose' });
+  upper.post({ type: 'sessionOptions', requestId: 10 });
+  await wait(0);
+  assert.equal(upper.sessions().scope, 'workspace');
+  assert.equal(upper.sessions().canScope, true);
+  assert.deepEqual(upper.sessions().rows.map(({ value }) => value), ['first', 'second']);
+  assert.equal(lower.sessions(), undefined);
+  upper.post({ type: 'moreSessions', requestId: 10 });
+  await wait(0);
+  assert.deepEqual(upper.sessions().rows.map(({ value }) => value), ['first', 'second', 'third', 'fourth']);
+  assert.equal(upper.sessions().hasMore, false);
+  upper.post({ type: 'sessionOptions', requestId: 11, scope: 'all' });
+  await wait(0);
+  assert.equal(upper.sessions().scope, 'all');
+  assert.equal(backendCalls.filter(([method]) => method === 'thread/list').at(-1)[1].cwd, undefined);
+  upper.post({ type: 'selectSession', requestId: 10, threadId: 'third' });
+  upper.post({ type: 'selectSession', requestId: 11, threadId: 'third' });
+  assert.equal(stored.get('codexDual.upper'), undefined);
+  upper.post({ type: 'selectSession', requestId: 11, threadId: 'first' });
   await wait(65);
-  lower.post({ type: 'choose' });
-  await wait(65);
+  await selectSession(lower, 10, 'second');
   third.post({ type: 'ready' });
   fourth.post({ type: 'ready' });
-  third.post({ type: 'choose' });
-  await wait(65);
-  fourth.post({ type: 'choose' });
-  await wait(65);
+  await selectSession(third, 10, 'third');
+  await selectSession(fourth, 10, 'fourth');
   assert.deepEqual(backendCalls.filter(([method]) => method === 'thread/list').at(-1)[1].excludedThreadIds,
     ['first', 'second', 'third']);
   assert.equal(upper.render().title, 'Upper Original');
@@ -240,7 +257,15 @@ async function main() {
   assert.equal(restored.layout().direction, 'grid');
   restored.pane('codexDual.fourth').post({ type: 'closePane' });
   assert.equal(restored.layout().direction, 'vertical');
-  console.log('通过：四面板消息独立，横排、竖排和 2×2 可切换，布局可恢复并按面板数量回退。');
+  console.log('通过：就地选择会话支持范围切换和分页，四个面板的会话和布局各自独立。');
+}
+
+async function selectSession(pane, requestId, threadId) {
+  pane.post({ type: 'sessionOptions', requestId });
+  await wait(0);
+  assert(pane.sessions().rows.some(({ value }) => value === threadId));
+  pane.post({ type: 'selectSession', requestId, threadId });
+  await wait(65);
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

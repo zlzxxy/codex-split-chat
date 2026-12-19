@@ -24,6 +24,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
   const stop = element('stop');
   const close = element('close');
   composerMenu.id = paneId + '-composer-menu';
+  choose.setAttribute('aria-controls', composerMenu.id);
   model.setAttribute('aria-controls', composerMenu.id);
   effort.setAttribute('aria-controls', composerMenu.id);
   const requests = element('requests');
@@ -35,13 +36,12 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
   let activeMenu = null;
   let canClose = false;
 
-  choose.addEventListener('click', () => post('choose'));
   refresh.addEventListener('click', () => post('refresh'));
   newChat.addEventListener('click', () => post('new'));
   older.addEventListener('click', () => post('older'));
   stop.addEventListener('click', () => post('stop'));
   close.addEventListener('click', () => post('closePane'));
-  for (const [trigger, option, label] of [[model, 'model', '模型'], [effort, 'effort', '推理强度']]) {
+  for (const [trigger, option, label] of [[choose, 'session', '会话'], [model, 'model', '模型'], [effort, 'effort', '推理强度']]) {
     trigger.addEventListener('click', () => {
       if (activeMenu?.trigger === trigger) closeComposerMenu(true);
       else openComposerMenu(trigger, option, label);
@@ -53,7 +53,8 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     });
   }
   composerMenu.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' || event.key === 'Tab') {
+    const session = activeMenu?.session;
+    if (event.key === 'Escape' || (event.key === 'Tab' && !session)) {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -61,8 +62,17 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
       closeComposerMenu(true);
       return;
     }
-    const options = [...composerMenu.querySelectorAll('button')];
+    if (event.isComposing || event.keyCode === 229) return;
+    const options = [...composerMenu.querySelectorAll('.composer-menu-option')];
     if (!options.length) return;
+    if (session && event.target === session.search) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        options[0].click();
+        return;
+      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    }
     const index = options.indexOf(document.activeElement);
     let next;
     switch (event.key) {
@@ -74,6 +84,10 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     }
     event.preventDefault();
     focusMenuOption(options[next]);
+  });
+  composerMenu.addEventListener('focusout', (event) => {
+    if (activeMenu?.session && event.relatedTarget && !composerMenu.contains(event.relatedTarget) &&
+        event.relatedTarget !== activeMenu.trigger) closeComposerMenu(false);
   });
   document.addEventListener('pointerdown', (event) => {
     if (activeMenu && !activeMenu.trigger.contains(event.target) && !composerMenu.contains(event.target)) {
@@ -90,11 +104,18 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     if (trigger.disabled) return;
     dismissComposerMenu?.();
     dismissComposerMenu = dismissThisMenu;
-    const requestId = ++nextMenuRequest;
-    activeMenu = { requestId, option, trigger };
+    activeMenu = { option, trigger };
     trigger.setAttribute('aria-expanded', 'true');
     composerMenu.setAttribute('aria-label', label);
+    composerMenu.setAttribute('role', option === 'session' ? 'dialog' : 'menu');
     composerMenu.hidden = false;
+    if (option === 'session') {
+      const session = activeMenu.session = buildSessionMenu();
+      requestSessions();
+      if (activeMenu?.session === session) session.search.focus({ preventScroll: true });
+      return;
+    }
+    const requestId = activeMenu.requestId = ++nextMenuRequest;
     showMenuStatus(`正在读取${label}…`);
     composerMenu.focus({ preventScroll: true });
     post('composerOptions', { requestId, option });
@@ -123,38 +144,129 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     positionComposerMenu();
   }
 
+  function buildSessionMenu() {
+    const tools = document.createElement('div');
+    tools.className = 'session-menu-tools';
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'session-menu-search';
+    search.placeholder = '搜索标题或路径';
+    search.setAttribute('aria-label', '按会话标题或路径筛选');
+    const scopeButton = document.createElement('button');
+    scopeButton.type = 'button';
+    scopeButton.className = 'secondary';
+    scopeButton.hidden = true;
+    tools.append(search, scopeButton);
+    const status = document.createElement('div');
+    status.className = 'composer-menu-status';
+    status.setAttribute('role', 'status');
+    const list = document.createElement('div');
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'secondary session-menu-more';
+    more.textContent = '加载更多会话';
+    more.hidden = true;
+    const session = { search, scopeButton, status, list, more, rows: [] };
+    search.addEventListener('input', () => renderSessionRows(session));
+    scopeButton.addEventListener('click', () => requestSessions(session.scope === 'workspace' ? 'all' : 'workspace'));
+    more.addEventListener('click', () => {
+      if (session.loading || activeMenu?.session !== session) return;
+      const requestId = activeMenu.requestId;
+      session.loading = true;
+      renderSessionRows(session);
+      post('moreSessions', { requestId });
+    });
+    composerMenu.replaceChildren(tools, status, list, more);
+    return session;
+  }
+
+  function requestSessions(scope) {
+    const { session } = activeMenu;
+    activeMenu.requestId = ++nextMenuRequest;
+    session.scope = scope;
+    session.rows = [];
+    session.loading = true;
+    session.hasMore = false;
+    session.error = '';
+    renderSessionRows(session);
+    composerMenu.scrollTop = 0;
+    post('sessionOptions', { requestId: activeMenu.requestId, scope });
+  }
+
+  function renderSessionOptions(result) {
+    if (!activeMenu?.session || activeMenu.requestId !== result.requestId) return;
+    const { session } = activeMenu;
+    session.rows = result.rows;
+    session.scope = result.scope;
+    session.selected = result.selected;
+    session.hasMore = result.hasMore;
+    session.error = result.error;
+    session.loading = false;
+    session.scopeButton.hidden = !result.canScope;
+    renderSessionRows(session);
+  }
+
+  function renderSessionRows(session) {
+    const query = session.search.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const rows = session.rows.filter((row) => {
+      const text = (row.label + ' ' + (row.description || '')).toLocaleLowerCase();
+      return query.every((term) => text.includes(term));
+    });
+    const workspace = session.scope === 'workspace';
+    session.scopeButton.textContent = workspace ? '当前工作区 ⌄' : '全部本地会话 ⌄';
+    session.scopeButton.title = workspace ? '切换到全部本地会话' : '切换到当前工作区';
+    const requestId = activeMenu.requestId;
+    session.list.replaceChildren(...rows.map((row) => menuOption(row, session.selected, () => {
+      closeComposerMenu(true);
+      post('selectSession', { requestId, threadId: row.value });
+    }, true)));
+    const text = session.error || (session.loading ? '正在读取会话…' :
+      rows.length ? '' : query.length ? '已加载的会话中没有匹配项。' : '此范围没有本地会话。');
+    session.status.textContent = text;
+    session.status.hidden = !text;
+    session.more.hidden = !session.hasMore;
+    session.more.setAttribute('aria-disabled', String(session.loading));
+    positionComposerMenu();
+  }
+
   function renderComposerMenu(result) {
     if (!activeMenu || activeMenu.requestId !== result.requestId || activeMenu.option !== result.option) return;
     if (result.error) {
       showMenuStatus(result.error);
       return;
     }
-    const buttons = result.rows.map((row) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.tabIndex = -1;
-      button.className = 'composer-menu-option';
-      button.setAttribute('role', 'menuitemradio');
-      button.setAttribute('aria-checked', String(row.value === result.selected));
-      const label = document.createElement('span');
-      label.textContent = row.label;
-      button.append(label);
-      if (row.description) {
-        const detail = document.createElement('span');
-        detail.className = 'composer-menu-detail';
-        detail.textContent = row.description;
-        button.append(detail);
-      }
-      button.addEventListener('click', () => {
-        closeComposerMenu(true);
-        post('setComposerOption', { requestId: result.requestId, option: result.option, value: row.value });
-      });
-      return button;
-    });
+    const buttons = result.rows.map((row) => menuOption(row, result.selected, () => {
+      closeComposerMenu(true);
+      post('setComposerOption', { requestId: result.requestId, option: result.option, value: row.value });
+    }));
     composerMenu.replaceChildren(...buttons);
     positionComposerMenu();
     const selected = buttons.find((button) => button.getAttribute('aria-checked') === 'true') || buttons[0];
     if (selected) focusMenuOption(selected);
+  }
+
+  function menuOption(row, selected, activate, session = false) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.tabIndex = -1;
+    button.className = 'composer-menu-option';
+    if (session) button.setAttribute('aria-current', String(row.value === selected));
+    else {
+      button.setAttribute('role', 'menuitemradio');
+      button.setAttribute('aria-checked', String(row.value === selected));
+    }
+    const label = document.createElement('span');
+    label.textContent = row.label;
+    button.append(label);
+    if (row.description) {
+      const detail = document.createElement('span');
+      detail.className = 'composer-menu-detail';
+      detail.textContent = row.description;
+      if (session) detail.title = row.description;
+      button.append(detail);
+    }
+    button.addEventListener('click', activate);
+    return button;
   }
 
   function focusMenuOption(option) {
@@ -172,14 +284,15 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     }
     const edge = 6;
     const gap = 4;
-    const width = Math.min(288, Math.max(0, viewport.clientWidth - edge * 2));
+    const width = Math.min(activeMenu.session ? 360 : 288, Math.max(0, viewport.clientWidth - edge * 2));
     composerMenu.style.width = width + 'px';
     composerMenu.style.left = Math.max(edge, Math.min(anchor.left, viewport.clientWidth - width - edge)) + 'px';
     const above = Math.max(0, anchor.top - edge - gap);
     const below = Math.max(0, viewport.clientHeight - anchor.bottom - edge - gap);
-    const idealHeight = Math.min(composerMenu.scrollHeight + 2, 320);
+    const maxHeight = activeMenu.session ? 380 : 320;
+    const idealHeight = Math.min(composerMenu.scrollHeight + 2, maxHeight);
     const opensAbove = below < idealHeight && above > below;
-    composerMenu.style.maxHeight = Math.min(opensAbove ? above : below, 320) + 'px';
+    composerMenu.style.maxHeight = Math.min(opensAbove ? above : below, maxHeight) + 'px';
     composerMenu.style.top = (opensAbove ? anchor.top - gap - composerMenu.offsetHeight : anchor.bottom + gap) + 'px';
   }
 
@@ -208,15 +321,18 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
   });
 
   function syncComposer() {
-    const busy = !snapshot || snapshot.loading || snapshot.picking || snapshot.running || Boolean(sending);
+    const busy = !snapshot || snapshot.loading || snapshot.running || Boolean(sending);
     send.disabled = busy || !prompt.value.trim();
     send.hidden = Boolean(snapshot?.running);
     stop.hidden = !snapshot?.running;
     stop.disabled = !snapshot?.canStop;
     model.disabled = busy;
     effort.disabled = busy;
+    choose.disabled = busy;
+    newChat.disabled = busy;
+    refresh.disabled = busy;
     close.disabled = busy || !canClose;
-    if (busy || !snapshot.composer) closeComposerMenu(false);
+    if (busy || (!activeMenu?.session && !snapshot.composer)) closeComposerMenu(false);
   }
 
   function renderComposer(settings) {
@@ -250,16 +366,13 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     snapshot = next;
     title.textContent = next.title;
     choose.title = next.cwd ? `${next.title}\n${next.cwd}\n点击切换会话` : '选择已有会话';
-    choose.disabled = next.loading || next.picking || next.running;
-    newChat.disabled = choose.disabled;
     refresh.hidden = !next.threadId;
-    refresh.disabled = choose.disabled;
     older.hidden = !next.older;
-    older.disabled = next.loading || next.picking;
+    older.disabled = next.loading;
     empty.hidden = next.loading || next.items.length !== 0 || next.running;
     empty.textContent = next.threadId ? '这段会话暂无可显示的消息。' : '选择一段已有会话，或输入消息开始聊天。';
 
-    const status = next.error || (next.requests.length ? '等待确认' : next.running ? 'Codex 正在处理…' : next.loading || next.picking ? '正在加载…' : '');
+    const status = next.error || (next.requests.length ? '等待确认' : next.running ? 'Codex 正在处理…' : next.loading ? '正在加载…' : '');
     notice.textContent = status;
     notice.hidden = !status;
     notice.classList.toggle('error', Boolean(next.error && next.error !== '已停止生成。'));
@@ -447,6 +560,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
   function receive(data) {
     if (data.type === 'render') render(data);
     if (data.type === 'composerOptions') renderComposerMenu(data);
+    if (data.type === 'sessionOptions') renderSessionOptions(data);
     if (data.type === 'focusComposer') prompt.focus();
     if (data.type === 'sent' && sending?.threadId === data.threadId) {
       if (savedDrafts.get(data.threadId) === sending.value) remember(data.threadId, '');

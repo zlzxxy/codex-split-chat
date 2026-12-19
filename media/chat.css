@@ -245,7 +245,8 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   overflow-wrap: anywhere;
 }
 
-.composer-menu-option[aria-checked="true"]::before {
+.composer-menu-option[aria-checked="true"]::before,
+.composer-menu-option[aria-current="true"]::before {
   content: '✓';
   position: absolute;
   left: 6px;
@@ -259,6 +260,31 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 .composer-menu-option:hover .composer-menu-detail, .composer-menu-option:focus-visible .composer-menu-detail { color: inherit; }
 .composer-menu-status { padding: 6px; overflow-wrap: anywhere; }
+
+.session-menu-tools {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+}
+
+.session-menu-search {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+}
+
+[data-part="composer-menu"][role="dialog"] .composer-menu-option { scroll-margin-top: 32px; }
+[data-part="composer-menu"][role="dialog"] .composer-menu-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-menu-more { display: block; margin: 4px auto; }
+.session-menu-more[aria-disabled="true"] { cursor: default; opacity: .55; }
 
 .primary, .secondary {
   max-width: 100%;

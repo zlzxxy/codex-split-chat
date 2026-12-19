@@ -7,8 +7,6 @@ const { AppServer } = require('./app-server');
 const { displayItem, loadHistory, threadTitle } = require('./history');
 
 const ALL_SOURCES = ['vscode', 'cli', 'appServer'];
-const CURRENT_SCOPE = '切换到当前工作区';
-const ALL_SCOPE = '显示全部本地会话';
 const APPROVAL_COMMAND = 'item/commandExecution/requestApproval';
 const APPROVAL_FILE = 'item/fileChange/requestApproval';
 const APPROVAL_PERMISSIONS = 'item/permissions/requestApproval';
@@ -70,11 +68,11 @@ class ChatPane {
     this.cursor = null;
     this.loaded = false;
     this.loading = false;
-    this.picking = false;
     this.resumed = false;
     this.run = null;
     this.error = '';
     this.composerOptions = null;
+    this.sessionOptions = null;
     this.frame = null;
     this.ready = false;
   }
@@ -82,6 +80,7 @@ class ChatPane {
   detach() {
     this.ready = false;
     this.composerOptions = null;
+    this.sessionOptions = null;
     clearTimeout(this.frame);
     this.frame = null;
   }
@@ -97,11 +96,30 @@ class ChatPane {
         this.update();
         if (this.thread && !this.loaded && !this.loading && !this.run) await this.refresh();
         break;
-      case 'choose':
-        if (!this.run && !this.loading && !this.picking) await this.choose();
+      case 'sessionOptions':
+        if (!this.run && !this.loading && Number.isSafeInteger(message.requestId)) {
+          await this.showSessionOptions(message);
+        }
         break;
+      case 'moreSessions': {
+        const request = this.sessionOptions;
+        if (request && request.requestId === message.requestId && request.cursor && !request.loading && !this.run && !this.loading) {
+          await this.loadSessionOptions(request);
+        }
+        break;
+      }
+      case 'selectSession': {
+        const request = this.sessionOptions;
+        if (!request || request.requestId !== message.requestId || this.run || this.loading) return;
+        const thread = request.threads.get(message.threadId);
+        if (thread) {
+          this.sessionOptions = null;
+          await this.select(thread);
+        }
+        break;
+      }
       case 'new':
-        if (!this.run && !this.loading && !this.picking) {
+        if (!this.run && !this.loading) {
           await this.select(null);
           this.post({ type: 'focusComposer' });
         }
@@ -116,13 +134,13 @@ class ChatPane {
         await this.setComposerOption(message);
         break;
       case 'refresh':
-        if (this.thread && !this.run && !this.loading && !this.picking) await this.refresh();
+        if (this.thread && !this.run && !this.loading) await this.refresh();
         break;
       case 'older':
-        if (this.thread && this.cursor && !this.loading && !this.picking) await this.older();
+        if (this.thread && this.cursor && !this.loading) await this.older();
         break;
       case 'send':
-        if (!this.run && !this.loading && !this.picking && typeof message.text === 'string' && message.text.trim()) {
+        if (!this.run && !this.loading && typeof message.text === 'string' && message.text.trim()) {
           await this.send(message.text.trim());
         } else {
           this.post({ type: 'sendRejected' });
@@ -137,17 +155,52 @@ class ChatPane {
     }
   }
 
-  async choose() {
-    this.picking = true;
-    this.error = '';
-    this.update();
+  async showSessionOptions(message) {
+    const folders = workspaces();
+    const request = {
+      requestId: message.requestId,
+      folders,
+      scope: folders.length && message.scope !== 'all' ? 'workspace' : 'all',
+      excluded: this.controller.otherThreadIds(this),
+      threads: new Map()
+    };
+    this.sessionOptions = request;
+    await this.loadSessionOptions(request);
+  }
+
+  async loadSessionOptions(request) {
+    request.loading = true;
+    let error;
     try {
-      const picked = await this.controller.pickThread(this);
-      if (picked) await this.select(picked);
+      const page = await this.controller.server.request('thread/list', {
+        limit: 60,
+        cursor: request.cursor,
+        sortKey: 'updated_at',
+        cwd: request.scope === 'workspace' ? request.folders : undefined,
+        excludedThreadIds: request.excluded.length ? request.excluded : undefined,
+        sourceKinds: ALL_SOURCES,
+        modelProviders: []
+      });
+      for (const thread of page.data) {
+        if (!request.excluded.includes(thread.id)) request.threads.set(thread.id, thread);
+      }
+      request.cursor = page.nextCursor;
+    } catch (failure) {
+      error = failure.code === 'ENOENT' ? '未找到 Codex CLI。请检查扩展设置。' : failure.message || String(failure);
     } finally {
-      this.picking = false;
-      this.update();
+      request.loading = false;
     }
+    if (this.sessionOptions !== request) return;
+    const excluded = this.controller.otherThreadIds(this);
+    const rows = [...request.threads.values()].filter((thread) => !excluded.includes(thread.id)).map((thread) => ({
+      value: thread.id,
+      label: threadTitle(thread),
+      description: [thread.cwd, thread.updatedAt && new Date(thread.updatedAt * 1000).toLocaleString()].filter(Boolean).join(' · ')
+    }));
+    this.post({
+      type: 'sessionOptions', requestId: request.requestId, scope: request.scope, canScope: request.folders.length > 0,
+      rows, selected: this.idOfThread, hasMore: Boolean(request.cursor), error
+    });
   }
 
   async select(thread) {
@@ -157,6 +210,7 @@ class ChatPane {
     if (thread && this.idOfThread === thread.id) return this.refresh();
     const previousId = this.idOfThread;
     const unsubscribe = this.resumed;
+    this.sessionOptions = null;
     this.thread = thread;
     this.composer = thread ? null : {};
     if (!thread) this.draftCwd = workspaceForNewThread();
@@ -186,7 +240,7 @@ class ChatPane {
   }
 
   canConfigureComposer() {
-    return Boolean(this.composer && !this.run && !this.loading && !this.picking);
+    return Boolean(this.composer && !this.run && !this.loading);
   }
 
   async showComposerOptions(requestId, option) {
@@ -504,7 +558,6 @@ class ChatPane {
         older: Boolean(this.cursor),
         error: this.error,
         loading: this.loading,
-        picking: this.picking,
         running: Boolean(this.run),
         canStop: Boolean(this.run?.turnId && !this.run.stopping),
         composer: this.composer && {
@@ -601,7 +654,7 @@ class Sidebar {
         break;
       }
       case 'closePane':
-        if (!pane || this.open.length === 1 || !this.open.includes(pane.id) || pane.run || pane.loading || pane.picking) return;
+        if (!pane || this.open.length === 1 || !this.open.includes(pane.id) || pane.run || pane.loading) return;
         pane.detach();
         this.open = this.open.filter((id) => id !== pane.id);
         if (this.direction === 'grid') this.direction = this.lastLinear;
@@ -651,50 +704,6 @@ class Sidebar {
     return models;
   }
 
-  async pickThread(pane) {
-    const folders = workspaces();
-    const excluded = this.otherThreadIds(pane);
-    let local = folders.length > 0;
-    let cursor;
-    let displayed = [];
-    for (;;) {
-      const page = await this.server.request('thread/list', {
-        limit: 60,
-        cursor,
-        sortKey: 'updated_at',
-        cwd: local ? folders : undefined,
-        excludedThreadIds: excluded.length ? excluded : undefined,
-        sourceKinds: ALL_SOURCES,
-        modelProviders: []
-      });
-      displayed = [...displayed, ...page.data.filter((thread) => !excluded.includes(thread.id))];
-      const items = displayed.map((thread) => ({
-        label: threadTitle(thread),
-        description: thread.id === pane.idOfThread ? '当前会话' : undefined,
-        detail: [thread.cwd, thread.updatedAt && new Date(thread.updatedAt * 1000).toLocaleString()].filter(Boolean).join(' · '),
-        thread
-      }));
-      if (folders.length) items.unshift({ label: local ? ALL_SCOPE : CURRENT_SCOPE, action: 'scope', alwaysShow: true });
-      if (page.nextCursor) items.push({ label: '加载更多会话', action: 'more', alwaysShow: true });
-      if (!displayed.length) items.push({ label: '此范围没有本地会话', action: 'close', alwaysShow: true });
-      const picked = await vscode.window.showQuickPick(items, {
-        title: `为面板 ${this.open.indexOf(pane.id) + 1} 选择会话`,
-        placeHolder: local ? '当前工作区 · 输入标题或路径筛选' : '全部本地会话 · 输入标题或路径筛选',
-        matchOnDescription: true,
-        matchOnDetail: true
-      });
-      if (picked?.action === 'more') {
-        cursor = page.nextCursor;
-      } else if (picked?.action === 'scope') {
-        local = !local;
-        cursor = undefined;
-        displayed = [];
-      } else {
-        return picked?.thread;
-      }
-    }
-  }
-
   dispose() {
     this.server.dispose();
     this.output.dispose();
@@ -730,7 +739,8 @@ function viewHtml(webview, media) {
   <template id="pane-template">
     <section class="chat-pane">
       <header class="toolbar">
-        <button class="thread-button" data-part="choose" type="button" title="选择已有会话"><span data-part="title">选择会话</span><span aria-hidden="true">⌄</span></button>
+        <button class="thread-button" data-part="choose" type="button" title="选择已有会话"
+          aria-haspopup="dialog" aria-expanded="false"><span data-part="title">选择会话</span><span aria-hidden="true">⌄</span></button>
         <button class="icon-button" data-part="refresh" type="button" aria-label="刷新历史" title="刷新历史" hidden>↻</button>
         <button class="icon-button" data-part="new" type="button" aria-label="新建会话" title="新建会话">＋</button>
         <button class="icon-button" data-part="close" type="button" aria-label="关闭面板" title="关闭面板">×</button>
