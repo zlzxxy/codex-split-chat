@@ -1,0 +1,23 @@
+name: 报告问题
+description: 报告安装、会话、布局或文件差异的问题
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 填写 VS Code 版本、插件版本和系统版本。如果使用 WSL，也请注明。
+      placeholder: VS Code 1.106，Codex Split Chat 0.3.6，Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤和结果
+      description: 写下操作步骤、实际结果和期望结果。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 截图或日志（可选）
+      description: 可在「视图 → 输出」里选择 Codex Split Chat。请先移除账号、密钥、个人路径和聊天内容。

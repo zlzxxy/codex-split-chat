@@ -36,11 +36,12 @@ ET.SubElement(assets, 'Asset', {'Type': 'Microsoft.VisualStudio.Services.Content
 content_types = ET.Element('Types', {'xmlns': 'http://schemas.openxmlformats.org/package/2006/content-types'})
 for extension, mime in {
     'vsixmanifest': 'text/xml', 'json': 'application/json', 'js': 'application/javascript',
-    'css': 'text/css', 'svg': 'image/svg+xml', 'md': 'text/markdown',
+    'css': 'text/css', 'svg': 'image/svg+xml', 'md': 'text/markdown', 'png': 'image/png',
 }.items():
     ET.SubElement(content_types, 'Default', {'Extension': extension, 'ContentType': mime})
 
 files = [ROOT / 'README.md', ROOT / 'package.json']
+files.extend(sorted((ROOT / 'docs' / 'images').glob('*.png')))
 for folder in ('src', 'media'):
     files.extend(sorted(file for file in (ROOT / folder).iterdir() if file.is_file()))
 with ZipFile(destination, 'w', compression=ZIP_DEFLATED) as package:
