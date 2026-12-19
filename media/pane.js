@@ -1,3 +1,4 @@
+/* global renderChatMarkdown */
 let dismissComposerMenu = null;
 
 function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
@@ -408,7 +409,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
       }
       if (record.item.title !== item.title) record.label.textContent = item.title;
       if (record.item.text !== item.text) {
-        if (item.kind === 'agent') formatText(record.content, item.text);
+        if (item.kind === 'agent') renderChatMarkdown(record.content, item.text, (target) => post('openFile', { target }));
         else record.content.textContent = item.text;
       }
       record.item = item;
@@ -420,61 +421,6 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
       messageNodes.get(id).node.remove();
       messageNodes.delete(id);
     }
-  }
-
-  function formatText(container, text) {
-    const fragment = document.createDocumentFragment();
-    const lines = text.split('\n');
-    let prose = [];
-    let code = null;
-    let fenceLength = 0;
-    function flushProse() {
-      const body = prose.join('\n').trim();
-      for (const block of body ? body.split(/\n\s*\n/) : []) {
-        const p = document.createElement('p');
-        for (const part of block.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)) {
-          if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-            const inline = document.createElement('code');
-            inline.textContent = part.slice(1, -1);
-            p.append(inline);
-          } else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-            const strong = document.createElement('strong');
-            strong.textContent = part.slice(2, -2);
-            p.append(strong);
-          } else {
-            p.append(part);
-          }
-        }
-        fragment.append(p);
-      }
-      prose = [];
-    }
-    function flushCode() {
-      const pre = document.createElement('pre');
-      const content = document.createElement('code');
-      pre.className = 'code-block';
-      content.textContent = code.join('\n');
-      pre.append(content);
-      fragment.append(pre);
-      code = null;
-    }
-    for (const line of lines) {
-      const fence = line.match(/^\s*(`{3,})([\w+-]*)\s*$/);
-      if (fence && code === null) {
-        flushProse();
-        fenceLength = fence[1].length;
-        code = [];
-      } else if (fence && code !== null && !fence[2] && fence[1].length >= fenceLength) {
-        flushCode();
-      } else if (code !== null) {
-        code.push(line);
-      } else {
-        prose.push(line);
-      }
-    }
-    if (code !== null) flushCode();
-    flushProse();
-    container.replaceChildren(fragment);
   }
 
   function syncRequests(items) {
@@ -562,6 +508,18 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
     if (data.type === 'composerOptions') renderComposerMenu(data);
     if (data.type === 'sessionOptions') renderSessionOptions(data);
     if (data.type === 'focusComposer') prompt.focus();
+    if (data.type === 'appendEditorSelection') {
+      const saved = savedDrafts.get(data.threadId) || '';
+      const draft = sending?.threadId === data.threadId && sending.value === saved ? '' : saved;
+      const text = draft ? draft + '\n\n' + data.text : data.text;
+      remember(data.threadId, text);
+      if (snapshot?.threadId === data.threadId) {
+        prompt.value = text;
+        prompt.focus();
+        prompt.setSelectionRange(text.length, text.length);
+        syncComposer();
+      }
+    }
     if (data.type === 'sent' && sending?.threadId === data.threadId) {
       if (savedDrafts.get(data.threadId) === sending.value) remember(data.threadId, '');
       if (snapshot?.threadId === data.threadId && prompt.value === sending.value) prompt.value = '';

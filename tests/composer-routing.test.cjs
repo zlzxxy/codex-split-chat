@@ -8,6 +8,10 @@ const nextEvents = new Map();
 const providers = new Map();
 const stored = new Map();
 const backendCalls = [];
+const commands = new Map();
+const commandCalls = [];
+const shownFiles = [];
+const externalFiles = [];
 const model = {
   model: 'fake-code',
   displayName: 'Fixture Code',
@@ -29,13 +33,30 @@ const threads = [
   { id: 'outside', name: 'Outside Workspace', cwd: 'C:\\other' }
 ];
 const api = {
-  Uri: { joinPath: join },
+  Uri: { joinPath: join, file: (fsPath) => ({ fsPath }) },
+  FileType: { File: 1 },
+  Position: class {
+    constructor(line, character) { Object.assign(this, { line, character }); }
+  },
+  Range: class {
+    constructor(start, end) { Object.assign(this, { start, end }); }
+  },
+  env: { openExternal: async (uri) => { externalFiles.push(uri.fsPath); return true; } },
   extensions: { getExtension() {} },
-  workspace: { workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\demo' } }] },
-  commands: { registerCommand() {} },
+  workspace: {
+    workspaceFolders: [{ uri: { scheme: 'file', fsPath: 'C:\\demo' } }],
+    asRelativePath: () => 'src/fixture.js',
+    fs: { stat: async () => ({ type: 1 }) },
+    openTextDocument: async (uri) => ({ uri, validatePosition: (position) => position })
+  },
+  commands: {
+    registerCommand: (id, callback) => { commands.set(id, callback); },
+    executeCommand: async (id, ...args) => { commandCalls.push([id, ...args]); }
+  },
   window: {
     createOutputChannel: () => ({ dispose() {} }),
     registerWebviewViewProvider: (id, pane) => { providers.set(id, pane); },
+    showTextDocument: async (document, options) => { shownFiles.push({ document, options }); },
     showQuickPick: () => { throw new Error('Session selection should stay in its pane'); }
   }
 };
@@ -89,6 +110,7 @@ function webview() {
   const rendered = new Map();
   const options = new Map();
   const sessions = new Map();
+  const selections = new Map();
   providers.get('codexDual.upper').resolveWebviewView({
     webview: {
       asWebviewUri: (uri) => uri,
@@ -98,6 +120,7 @@ function webview() {
         if (message.type === 'render') rendered.set(message.paneId, message);
         if (message.type === 'composerOptions') options.set(message.paneId, message);
         if (message.type === 'sessionOptions') sessions.set(message.paneId, message);
+        if (message.type === 'appendEditorSelection') selections.set(message.paneId, message);
         return true;
       }
     },
@@ -110,7 +133,8 @@ function webview() {
       post: (message) => handler({ ...message, paneId: id }),
       render: () => rendered.get(id),
       options: () => options.get(id),
-      sessions: () => sessions.get(id)
+      sessions: () => sessions.get(id),
+      selection: () => selections.get(id)
     })
   };
 }
@@ -163,6 +187,30 @@ async function main() {
   fourth.post({ type: 'ready' });
   await selectSession(third, 10, 'third');
   await selectSession(fourth, 10, 'fourth');
+  assert.deepEqual(commandCalls.filter(([id]) => id === 'setContext').at(-1),
+    ['setContext', 'codexDual.paneCount', 4]);
+  const codeFile = join(__dirname, 'fixture.js');
+  api.window.activeTextEditor = {
+    document: { uri: { toString: () => codeFile }, languageId: 'javascript', getText: () => 'const proof = true;' },
+    selections: [{ start: { line: 3 }, end: { line: 3, character: 18 } }]
+  };
+  await commands.get('codexDual.sendSelection3')(api.window.activeTextEditor.document.uri);
+  api.window.activeTextEditor = undefined;
+  await wait(65);
+  assert.equal(third.selection().threadId, 'third');
+  assert.match(third.selection().text, /src\/fixture\.js（第 4 行）[\s\S]+const proof = true;/);
+  assert.equal(upper.selection(), undefined);
+  assert.equal(fourth.selection(), undefined);
+  assert(!backendCalls.some(([method]) => method === 'turn/start'));
+
+  third.post({ type: 'openFile', target: codeFile + ':4:2' });
+  const workbook = join(__dirname, 'fixture results.xlsx');
+  fourth.post({ type: 'openFile', target: workbook });
+  await wait(0);
+  assert.equal(shownFiles[0].document.uri.fsPath, codeFile);
+  assert.equal(shownFiles[0].options.selection.start.line, 3);
+  assert.equal(shownFiles[0].options.selection.start.character, 1);
+  assert.deepEqual(externalFiles, [workbook]);
   assert.deepEqual(backendCalls.filter(([method]) => method === 'thread/list').at(-1)[1].excludedThreadIds,
     ['first', 'second', 'third']);
   assert.equal(upper.render().title, 'Upper Original');

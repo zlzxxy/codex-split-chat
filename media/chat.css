@@ -75,6 +75,12 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
   border-bottom: 1px solid var(--vscode-widget-border, transparent);
 }
 
+.pane-number {
+  flex: 0 0 auto;
+  color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+}
+
 .thread-button, .icon-button, .older {
   border: 1px solid transparent;
   border-radius: 4px;
@@ -152,6 +158,20 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 
 .code-block code { font: inherit; }
+
+.markdown-file-link { color: var(--vscode-textLink-foreground); }
+.markdown-file-link:hover { color: var(--vscode-textLink-activeForeground); }
+.markdown-table-scroll { max-width: 100%; overflow-x: auto; margin: 6px 0; }
+.markdown-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: .92em; }
+.markdown-table th, .markdown-table td {
+  padding: 4px 7px;
+  vertical-align: top;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  text-align: left;
+}
+.markdown-table th { background: var(--vscode-sideBarSectionHeader-background); }
+.markdown-table [data-align="center"] { text-align: center; }
+.markdown-table [data-align="right"] { text-align: right; }
 .activity { margin: 0 4px; color: var(--vscode-descriptionForeground); font-size: .88em; }
 .activity summary, .request summary { cursor: pointer; }
 .error { color: var(--vscode-errorForeground); }

@@ -2,12 +2,13 @@
   "name": "codex-dual-sidebar",
   "displayName": "Codex Split Chat",
   "description": "在 VS Code 右侧栏打开最多四个独立的 Codex 会话，支持横排、竖排和 2×2 布局。",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "publisher": "local-tools",
   "engines": { "vscode": "^1.106.0" },
   "categories": ["Other"],
   "main": "./src/extension.js",
   "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
   "scripts": {
     "test": "node --test"
   },
@@ -31,8 +32,32 @@
       ]
     },
     "commands": [
-      { "command": "codexDual.open", "title": "打开会话面板", "category": "Codex Split Chat" }
+      { "command": "codexDual.open", "title": "打开会话面板", "category": "Codex Split Chat" },
+      { "command": "codexDual.sendSelection1", "title": "面板 1" },
+      { "command": "codexDual.sendSelection2", "title": "面板 2" },
+      { "command": "codexDual.sendSelection3", "title": "面板 3" },
+      { "command": "codexDual.sendSelection4", "title": "面板 4" }
     ],
+    "submenus": [
+      { "id": "codexDual.sendSelection", "label": "发送选中代码到 Codex 面板" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "submenu": "codexDual.sendSelection", "when": "editorHasSelection && isWorkspaceTrusted", "group": "3_edit@50" }
+      ],
+      "codexDual.sendSelection": [
+        { "command": "codexDual.sendSelection1", "group": "panes@1" },
+        { "command": "codexDual.sendSelection2", "when": "codexDual.paneCount >= 2", "group": "panes@2" },
+        { "command": "codexDual.sendSelection3", "when": "codexDual.paneCount >= 3", "group": "panes@3" },
+        { "command": "codexDual.sendSelection4", "when": "codexDual.paneCount >= 4", "group": "panes@4" }
+      ],
+      "commandPalette": [
+        { "command": "codexDual.sendSelection1", "when": "false" },
+        { "command": "codexDual.sendSelection2", "when": "false" },
+        { "command": "codexDual.sendSelection3", "when": "false" },
+        { "command": "codexDual.sendSelection4", "when": "false" }
+      ]
+    },
     "configuration": {
       "title": "Codex Split Chat",
       "properties": {

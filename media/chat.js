@@ -54,6 +54,7 @@ function applyLayout({ open, direction, limit }) {
     }
     const view = views.get(id);
     view.root.setAttribute('aria-label', `会话面板 ${index + 1}`);
+    view.root.querySelector('[data-part="number"]').textContent = String(index + 1);
     view.chat.setCanClose(open.length > 1);
     if (changed || direction !== previousDirection) {
       view.root.style.flexGrow = String(sizes[direction]?.[id] || 1);

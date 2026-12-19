@@ -5,6 +5,7 @@ const os = require('node:os');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { AppServer } = require('./app-server');
 const { displayItem, loadHistory, threadTitle } = require('./history');
+const { resolveFileLink, formatEditorSelection } = require('./editor-context');
 
 const ALL_SOURCES = ['vscode', 'cli', 'appServer'];
 const APPROVAL_COMMAND = 'item/commandExecution/requestApproval';
@@ -73,6 +74,7 @@ class ChatPane {
     this.error = '';
     this.composerOptions = null;
     this.sessionOptions = null;
+    this.editorSelections = [];
     this.frame = null;
     this.ready = false;
   }
@@ -152,7 +154,39 @@ class ChatPane {
       case 'answer':
         this.answer(message);
         break;
+      case 'openFile':
+        await this.openFile(message.target);
+        break;
     }
+  }
+
+  async openFile(target) {
+    const file = resolveFileLink(target, this.thread?.cwd || this.draftCwd);
+    if (!file) {
+      void vscode.window.showWarningMessage('无法打开此文件链接。');
+      return;
+    }
+    const resource = vscode.Uri.file(file.filename);
+    try {
+      const stat = await vscode.workspace.fs.stat(resource);
+      if (!(stat.type & vscode.FileType.File)) throw new Error('Not a file');
+      if (file.external) {
+        if (!await vscode.env.openExternal(resource)) throw new Error('No file association');
+      } else if (file.line) {
+        const document = await vscode.workspace.openTextDocument(resource);
+        const position = document.validatePosition(new vscode.Position(file.line - 1, file.column - 1));
+        await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position), preview: false });
+      } else {
+        await vscode.commands.executeCommand('vscode.open', resource, { preview: false });
+      }
+    } catch {
+      void vscode.window.showWarningMessage(`无法打开文件「${path.basename(file.filename)}」。请检查文件是否存在，或是否已安装支持该格式的应用。`);
+    }
+  }
+
+  queueEditorSelection(text, threadId) {
+    this.editorSelections.push({ text, threadId });
+    this.update();
   }
 
   async showSessionOptions(message) {
@@ -580,6 +614,9 @@ class ChatPane {
         },
         requests
       });
+      for (const selection of this.editorSelections.splice(0)) {
+        this.post({ type: 'appendEditorSelection', ...selection });
+      }
     }, 35);
   }
 }
@@ -690,9 +727,32 @@ class Sidebar {
 
   saveLayout() {
     this.publishLayout();
+    this.updatePaneCount();
     return this.context.workspaceState.update(LAYOUT_KEY, {
       open: [...this.open], direction: this.direction, lastLinear: this.lastLinear
     });
+  }
+
+  updatePaneCount() {
+    void vscode.commands.executeCommand('setContext', 'codexDual.paneCount', this.open.length);
+  }
+
+  async sendEditorSelection(index, resource) {
+    const pane = this.panes.get(this.open[index]);
+    if (!pane) return;
+    const active = vscode.window.activeTextEditor;
+    const matches = (editor) => editor?.document.uri.toString() === resource?.toString();
+    const editor = resource && !matches(active) ? vscode.window.visibleTextEditors.find(matches) : active;
+    if (!editor) return;
+    const filename = vscode.workspace.asRelativePath(editor.document.uri, false);
+    const selected = formatEditorSelection(editor, filename);
+    if (!selected) {
+      void vscode.window.showInformationMessage('请先在编辑器中选中要发送的代码。');
+      return;
+    }
+    const threadId = pane.idOfThread || '';
+    await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
+    pane.queueEditorSelection(selected, threadId);
   }
 
   paneForThread(threadId) {
@@ -725,6 +785,7 @@ class Sidebar {
 function viewHtml(webview, media) {
   const nonce = randomBytes(16).toString('base64');
   const styles = webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.css'));
+  const markdownScript = webview.asWebviewUri(vscode.Uri.joinPath(media, 'markdown.js'));
   const paneScript = webview.asWebviewUri(vscode.Uri.joinPath(media, 'pane.js'));
   const script = webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.js'));
   return `<!doctype html>
@@ -750,6 +811,7 @@ function viewHtml(webview, media) {
   <template id="pane-template">
     <section class="chat-pane">
       <header class="toolbar">
+        <span class="pane-number" data-part="number" aria-hidden="true"></span>
         <button class="thread-button" data-part="choose" type="button" title="选择已有会话"
           aria-haspopup="dialog" aria-expanded="false"><span data-part="title">选择会话</span><span aria-hidden="true">⌄</span></button>
         <button class="icon-button" data-part="refresh" type="button" aria-label="刷新历史" title="刷新历史" hidden>↻</button>
@@ -782,6 +844,7 @@ function viewHtml(webview, media) {
       <div data-part="composer-menu" role="menu" tabindex="-1" hidden></div>
     </section>
   </template>
+  <script nonce="${nonce}" src="${markdownScript}"></script>
   <script nonce="${nonce}" src="${paneScript}"></script>
   <script nonce="${nonce}" src="${script}"></script>
 </body>
@@ -791,12 +854,18 @@ function viewHtml(webview, media) {
 function activate(context) {
   const sidebar = new Sidebar(context);
   context.subscriptions.push(sidebar);
+  sidebar.updatePaneCount();
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(VIEW_ID, sidebar, {
     webviewOptions: { retainContextWhenHidden: true }
   }));
   context.subscriptions.push(vscode.commands.registerCommand('codexDual.open', () => {
     return vscode.commands.executeCommand(`${VIEW_ID}.focus`);
   }));
+  for (const [index] of PANE_IDS.entries()) {
+    context.subscriptions.push(vscode.commands.registerCommand(`codexDual.sendSelection${index + 1}`, (resource) => {
+      return sidebar.sendEditorSelection(index, resource);
+    }));
+  }
 }
 
 module.exports = { activate };
