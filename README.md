@@ -65,3 +65,7 @@ python scripts/package.py
 ```text
 code --extensionDevelopmentPath=.
 ```
+
+## 许可证
+
+Codex Split Chat 采用 [MIT 许可证](LICENSE)。你可以使用、修改和分发本插件，也可以将它用于商业项目。复制或分发本插件的全部或实质性部分时，请保留版权声明和许可声明。
