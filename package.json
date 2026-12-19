@@ -1,0 +1,49 @@
+{
+  "name": "codex-dual-sidebar",
+  "displayName": "Codex Split Chat",
+  "description": "在 VS Code 右侧栏同时查看和继续两段独立的 Codex 会话。",
+  "version": "0.2.3",
+  "publisher": "local-tools",
+  "engines": { "vscode": "^1.106.0" },
+  "categories": ["Other"],
+  "main": "./src/extension.js",
+  "extensionKind": ["ui"],
+  "scripts": {
+    "test": "node --test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zlzxxy/codex-split-chat.git"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        { "id": "codexDualSidebar", "title": "Codex Split Chat", "icon": "media/sidebar.svg" }
+      ]
+    },
+    "views": {
+      "codexDualSidebar": [
+        { "id": "codexDual.upper", "type": "webview", "name": "上方会话" },
+        { "id": "codexDual.lower", "type": "webview", "name": "下方会话" }
+      ]
+    },
+    "commands": [
+      { "command": "codexDual.open", "title": "打开双会话", "category": "Codex Split Chat" }
+    ],
+    "configuration": {
+      "title": "Codex Split Chat",
+      "properties": {
+        "codexDual.executable": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Codex 可执行文件的绝对路径。留空时优先使用已安装的 OpenAI Codex 扩展所附带的二进制文件。"
+        }
+      }
+    }
+  }
+}

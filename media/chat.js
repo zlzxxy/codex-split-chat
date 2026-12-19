@@ -1,0 +1,449 @@
+/* global acquireVsCodeApi */
+const vscode = acquireVsCodeApi();
+const element = (id) => document.getElementById(id);
+const title = element('title');
+const choose = element('choose');
+const refresh = element('refresh');
+const newChat = element('new');
+const transcript = element('transcript');
+const messages = element('messages');
+const older = element('older');
+const empty = element('empty');
+const notice = element('notice');
+const composer = element('composer');
+const prompt = element('prompt');
+const composeLocation = element('compose-location');
+const locationLabel = element('location-label');
+const composeOptions = element('compose-options');
+const model = element('model');
+const effort = element('effort');
+const composerMenu = element('composer-menu');
+const send = element('send');
+const stop = element('stop');
+const requests = element('requests');
+const savedDrafts = new Map(vscode.getState()?.drafts || []);
+const messageNodes = new Map();
+const requestNodes = new Map();
+let snapshot;
+let sending = null;
+let nextMenuRequest = 0;
+let activeMenu = null;
+
+function post(type, properties = {}) {
+  vscode.postMessage({ type, ...properties });
+}
+
+choose.addEventListener('click', () => post('choose'));
+refresh.addEventListener('click', () => post('refresh'));
+newChat.addEventListener('click', () => post('new'));
+older.addEventListener('click', () => post('older'));
+stop.addEventListener('click', () => post('stop'));
+for (const [trigger, option, label] of [[model, 'model', '模型'], [effort, 'effort', '推理强度']]) {
+  trigger.addEventListener('click', () => {
+    if (activeMenu?.trigger === trigger) closeComposerMenu(true);
+    else openComposerMenu(trigger, option, label);
+  });
+  trigger.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (activeMenu?.trigger !== trigger) openComposerMenu(trigger, option, label);
+  });
+}
+composerMenu.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    closeComposerMenu(true);
+    return;
+  }
+  const options = [...composerMenu.querySelectorAll('button')];
+  if (!options.length) return;
+  const index = options.indexOf(document.activeElement);
+  let next;
+  switch (event.key) {
+    case 'ArrowDown': next = (index + 1) % options.length; break;
+    case 'ArrowUp': next = index <= 0 ? options.length - 1 : index - 1; break;
+    case 'Home': next = 0; break;
+    case 'End': next = options.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  focusMenuOption(options[next]);
+});
+document.addEventListener('pointerdown', (event) => {
+  if (activeMenu && !activeMenu.trigger.contains(event.target) && !composerMenu.contains(event.target)) {
+    closeComposerMenu(false);
+  }
+});
+window.addEventListener('blur', () => closeComposerMenu(false));
+window.addEventListener('resize', positionComposerMenu);
+
+function openComposerMenu(trigger, option, label) {
+  if (trigger.disabled) return;
+  closeComposerMenu(false);
+  const requestId = ++nextMenuRequest;
+  activeMenu = { requestId, option, trigger };
+  trigger.setAttribute('aria-expanded', 'true');
+  composerMenu.setAttribute('aria-label', label);
+  composerMenu.hidden = false;
+  showMenuStatus(`正在读取${label}…`);
+  composerMenu.focus({ preventScroll: true });
+  post('composerOptions', { requestId, option });
+}
+
+function closeComposerMenu(restoreFocus) {
+  if (!activeMenu) return;
+  const { trigger } = activeMenu;
+  activeMenu = null;
+  composerMenu.hidden = true;
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && !trigger.disabled) trigger.focus({ preventScroll: true });
+}
+
+function showMenuStatus(text) {
+  const status = document.createElement('div');
+  status.className = 'composer-menu-status';
+  status.setAttribute('role', 'status');
+  status.textContent = text;
+  composerMenu.replaceChildren(status);
+  positionComposerMenu();
+}
+
+function renderComposerMenu(result) {
+  if (!activeMenu || activeMenu.requestId !== result.requestId || activeMenu.option !== result.option) return;
+  if (result.error) {
+    showMenuStatus(result.error);
+    return;
+  }
+  const buttons = result.rows.map((row) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.tabIndex = -1;
+    button.className = 'composer-menu-option';
+    button.setAttribute('role', 'menuitemradio');
+    button.setAttribute('aria-checked', String(row.value === result.selected));
+    const label = document.createElement('span');
+    label.textContent = row.label;
+    button.append(label);
+    if (row.description) {
+      const detail = document.createElement('span');
+      detail.className = 'composer-menu-detail';
+      detail.textContent = row.description;
+      button.append(detail);
+    }
+    button.addEventListener('click', () => {
+      closeComposerMenu(true);
+      post('setComposerOption', { requestId: result.requestId, option: result.option, value: row.value });
+    });
+    return button;
+  });
+  composerMenu.replaceChildren(...buttons);
+  positionComposerMenu();
+  const selected = buttons.find((button) => button.getAttribute('aria-checked') === 'true') || buttons[0];
+  if (selected) focusMenuOption(selected);
+}
+
+function focusMenuOption(option) {
+  option.focus({ preventScroll: true });
+  option.scrollIntoView({ block: 'nearest' });
+}
+
+function positionComposerMenu() {
+  if (!activeMenu) return;
+  const anchor = activeMenu.trigger.getBoundingClientRect();
+  const viewport = document.documentElement;
+  const edge = 6;
+  const gap = 4;
+  const width = Math.min(288, Math.max(0, viewport.clientWidth - edge * 2));
+  composerMenu.style.width = width + 'px';
+  composerMenu.style.left = Math.max(edge, Math.min(anchor.left, viewport.clientWidth - width - edge)) + 'px';
+  const above = Math.max(0, anchor.top - edge - gap);
+  const below = Math.max(0, viewport.clientHeight - anchor.bottom - edge - gap);
+  const idealHeight = Math.min(composerMenu.scrollHeight + 2, 320);
+  const opensAbove = below < idealHeight && above > below;
+  composerMenu.style.maxHeight = Math.min(opensAbove ? above : below, 320) + 'px';
+  composerMenu.style.top = (opensAbove ? anchor.top - gap - composerMenu.offsetHeight : anchor.bottom + gap) + 'px';
+}
+
+function remember(threadId, text) {
+  savedDrafts.delete(threadId);
+  if (text) savedDrafts.set(threadId, text);
+  vscode.setState({ drafts: [...savedDrafts].slice(-20) });
+}
+
+prompt.addEventListener('input', () => {
+  if (snapshot) remember(snapshot.threadId, prompt.value);
+  syncComposer();
+});
+prompt.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!send.disabled) composer.requestSubmit();
+});
+composer.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (send.disabled || !snapshot || !prompt.value.trim()) return;
+  sending = { threadId: snapshot.threadId, value: prompt.value };
+  syncComposer();
+  post('send', { text: prompt.value });
+});
+
+function syncComposer() {
+  const busy = !snapshot || snapshot.loading || snapshot.picking || snapshot.running || Boolean(sending);
+  send.disabled = busy || !prompt.value.trim();
+  send.hidden = Boolean(snapshot?.running);
+  stop.hidden = !snapshot?.running;
+  stop.disabled = !snapshot?.canStop;
+  model.disabled = busy;
+  effort.disabled = busy;
+  if (busy || !snapshot.composer) closeComposerMenu(false);
+}
+
+function renderComposer(settings) {
+  const expanded = Boolean(settings);
+  composer.classList.toggle('expanded', expanded);
+  composeLocation.hidden = !expanded;
+  composeOptions.hidden = !expanded;
+  prompt.rows = expanded ? 3 : 2;
+  if (!settings) return;
+  const location = settings.location.split(/[\\/]/).filter(Boolean).at(-1);
+  locationLabel.textContent = location ? `工作目录 · ${location}` : '工作目录';
+  composeLocation.title = settings.location;
+  model.textContent = settings.model;
+  model.title = `选择模型 · ${settings.model}`;
+  effort.textContent = settings.effort;
+  effort.title = `选择推理强度 · ${settings.effort}`;
+}
+
+function render(next) {
+  const changedThread = snapshot?.threadId !== next.threadId;
+  const wasNearBottom = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 45;
+  const first = messages.firstElementChild;
+  const anchorOffset = first?.getBoundingClientRect().top;
+  const prepended = first && next.items.some((item) => item.id === first.dataset.id) &&
+    next.items[0]?.id !== first.dataset.id;
+  if (changedThread) {
+    messages.replaceChildren();
+    messageNodes.clear();
+    prompt.value = savedDrafts.get(next.threadId) || '';
+  }
+  snapshot = next;
+  title.textContent = next.title;
+  choose.title = next.cwd ? `${next.title}\n${next.cwd}\n点击切换会话` : '选择已有会话';
+  choose.disabled = next.loading || next.picking || next.running;
+  newChat.disabled = choose.disabled;
+  refresh.hidden = !next.threadId;
+  refresh.disabled = choose.disabled;
+  older.hidden = !next.older;
+  older.disabled = next.loading || next.picking;
+  empty.hidden = next.loading || next.items.length !== 0 || next.running;
+  empty.textContent = next.threadId ? '这段会话暂无可显示的消息。' : '选择一段已有会话，或输入消息开始聊天。';
+
+  const status = next.error || (next.requests.length ? '等待确认' : next.running ? 'Codex 正在处理…' : next.loading || next.picking ? '正在加载…' : '');
+  notice.textContent = status;
+  notice.hidden = !status;
+  notice.classList.toggle('error', Boolean(next.error && next.error !== '已停止生成。'));
+  syncMessages(next.items);
+  syncRequests(next.requests);
+  renderComposer(next.composer);
+  syncComposer();
+  positionComposerMenu();
+  if (!changedThread && prepended && first.isConnected) {
+    transcript.scrollTop += first.getBoundingClientRect().top - anchorOffset;
+  } else if (changedThread || wasNearBottom) {
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+}
+
+function syncMessages(items) {
+  const remaining = new Set(messageNodes.keys());
+  let cursor = messages.firstChild;
+  for (const item of items) {
+    let record = messageNodes.get(item.id);
+    if (!record || record.item.kind !== item.kind) {
+      record?.node.remove();
+      const node = document.createElement(item.kind === 'activity' ? 'details' : 'article');
+      const label = document.createElement(item.kind === 'activity' ? 'summary' : 'div');
+      const content = document.createElement(item.kind === 'activity' ? 'pre' : 'div');
+      node.className = 'message ' + item.kind;
+      node.dataset.id = item.id;
+      label.className = 'message-title';
+      node.append(label, content);
+      record = { node, label, content, item: {} };
+      messageNodes.set(item.id, record);
+      if (!cursor?.isConnected) cursor = null;
+    }
+    if (record.item.title !== item.title) record.label.textContent = item.title;
+    if (record.item.text !== item.text) {
+      if (item.kind === 'agent') formatText(record.content, item.text);
+      else record.content.textContent = item.text;
+    }
+    record.item = item;
+    if (record.node !== cursor) messages.insertBefore(record.node, cursor);
+    cursor = record.node.nextSibling;
+    remaining.delete(item.id);
+  }
+  for (const id of remaining) {
+    messageNodes.get(id).node.remove();
+    messageNodes.delete(id);
+  }
+}
+
+function formatText(container, text) {
+  const fragment = document.createDocumentFragment();
+  const lines = text.split('\n');
+  let prose = [];
+  let code = null;
+  let fenceLength = 0;
+  function flushProse() {
+    const body = prose.join('\n').trim();
+    for (const block of body ? body.split(/\n\s*\n/) : []) {
+      const p = document.createElement('p');
+      for (const part of block.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g)) {
+        if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+          const inline = document.createElement('code');
+          inline.textContent = part.slice(1, -1);
+          p.append(inline);
+        } else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+          const strong = document.createElement('strong');
+          strong.textContent = part.slice(2, -2);
+          p.append(strong);
+        } else {
+          p.append(part);
+        }
+      }
+      fragment.append(p);
+    }
+    prose = [];
+  }
+  function flushCode() {
+    const pre = document.createElement('pre');
+    const content = document.createElement('code');
+    pre.className = 'code-block';
+    content.textContent = code.join('\n');
+    pre.append(content);
+    fragment.append(pre);
+    code = null;
+  }
+  for (const line of lines) {
+    const fence = line.match(/^\s*(`{3,})([\w+-]*)\s*$/);
+    if (fence && code === null) {
+      flushProse();
+      fenceLength = fence[1].length;
+      code = [];
+    } else if (fence && code !== null && !fence[2] && fence[1].length >= fenceLength) {
+      flushCode();
+    } else if (code !== null) {
+      code.push(line);
+    } else {
+      prose.push(line);
+    }
+  }
+  if (code !== null) flushCode();
+  flushProse();
+  container.replaceChildren(fragment);
+}
+
+function syncRequests(items) {
+  const remaining = new Set(requestNodes.keys());
+  for (const request of items) {
+    if (!requestNodes.has(request.id)) {
+      const form = buildRequest(request);
+      requestNodes.set(request.id, form);
+      requests.append(form);
+    }
+    remaining.delete(request.id);
+  }
+  for (const id of remaining) {
+    requestNodes.get(id).remove();
+    requestNodes.delete(id);
+  }
+}
+
+function buildRequest(request) {
+  const form = document.createElement('form');
+  form.className = 'request';
+  const label = document.createElement('strong');
+  label.textContent = request.title;
+  form.append(label);
+  if (request.detail) {
+    const details = document.createElement('details');
+    details.open = true;
+    const heading = document.createElement('summary');
+    heading.textContent = '详情';
+    const body = document.createElement('pre');
+    body.textContent = request.detail;
+    details.append(heading, body);
+    form.append(details);
+  }
+  const inputs = new Map();
+  for (const question of request.questions || []) {
+    const field = document.createElement('label');
+    field.className = 'question';
+    field.append(question.question || question.header);
+    let input;
+    if (question.options?.length && !question.isOther && !question.isSecret) {
+      input = document.createElement('select');
+      for (const choice of question.options) input.add(new Option(choice.label, choice.label));
+    } else {
+      input = document.createElement('input');
+      input.type = question.isSecret ? 'password' : 'text';
+      input.placeholder = question.options?.map((choice) => choice.label).join(' / ') || '';
+    }
+    input.required = true;
+    inputs.set(question.id, input);
+    field.append(input);
+    form.append(field);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'request-actions';
+  const decline = document.createElement('button');
+  decline.type = 'button';
+  decline.className = 'secondary';
+  decline.textContent = request.questions ? '跳过' : '拒绝';
+  actions.append(decline);
+  decline.addEventListener('click', () => answer('decline'));
+  if (request.canAccept) {
+    const accept = document.createElement('button');
+    accept.type = 'submit';
+    accept.className = 'primary';
+    accept.textContent = request.questions ? '提交回答' : '仅本次允许';
+    actions.append(accept);
+  }
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    answer('accept');
+  });
+  form.append(actions);
+  return form;
+
+  function answer(action) {
+    for (const button of actions.querySelectorAll('button')) button.disabled = true;
+    const answers = Object.fromEntries([...inputs].map(([id, input]) => [id, input.value]));
+    post('answer', { requestId: request.id, action, answers });
+  }
+}
+
+window.addEventListener('message', ({ data }) => {
+  if (data.type === 'render') render(data);
+  if (data.type === 'composerOptions') renderComposerMenu(data);
+  if (data.type === 'focusComposer') prompt.focus();
+  if (data.type === 'sent' && sending?.threadId === data.threadId) {
+    if (savedDrafts.get(data.threadId) === sending.value) remember(data.threadId, '');
+    if (snapshot?.threadId === data.threadId && prompt.value === sending.value) prompt.value = '';
+    sending = null;
+    syncComposer();
+  }
+  if (data.type === 'sendRejected') {
+    if (sending && snapshot && !prompt.value) {
+      prompt.value = sending.value;
+      remember(snapshot.threadId, prompt.value);
+    }
+    sending = null;
+    syncComposer();
+  }
+});
+
+post('ready');
