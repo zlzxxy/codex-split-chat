@@ -1,8 +1,8 @@
 {
   "name": "codex-dual-sidebar",
   "displayName": "Codex Split Chat",
-  "description": "在 VS Code 右侧栏同时查看和继续两段独立的 Codex 会话。",
-  "version": "0.2.3",
+  "description": "在 VS Code 右侧栏横排或竖排最多四个独立的 Codex 会话面板。",
+  "version": "0.3.0",
   "publisher": "local-tools",
   "engines": { "vscode": "^1.106.0" },
   "categories": ["Other"],
@@ -27,12 +27,11 @@
     },
     "views": {
       "codexDualSidebar": [
-        { "id": "codexDual.upper", "type": "webview", "name": "上方会话" },
-        { "id": "codexDual.lower", "type": "webview", "name": "下方会话" }
+        { "id": "codexDual.upper", "type": "webview", "name": "会话面板" }
       ]
     },
     "commands": [
-      { "command": "codexDual.open", "title": "打开双会话", "category": "Codex Split Chat" }
+      { "command": "codexDual.open", "title": "打开会话面板", "category": "Codex Split Chat" }
     ],
     "configuration": {
       "title": "Codex Split Chat",

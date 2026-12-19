@@ -24,7 +24,7 @@ class AppServer extends EventEmitter {
   }
 
   async connect() {
-    if (this.disposed) throw new Error('Codex 双会话已关闭。');
+    if (this.disposed) throw new Error('Codex Split Chat 已关闭。');
     if (!this.ready) {
       const attempt = this.start();
       this.ready = attempt;
@@ -44,7 +44,7 @@ class AppServer extends EventEmitter {
 
   async start() {
     const { executable, args = [] } = await this.findExecutable();
-    if (this.disposed) throw new Error('Codex 双会话已关闭。');
+    if (this.disposed) throw new Error('Codex Split Chat 已关闭。');
     const child = spawn(executable, [...args, 'app-server', '--listen', 'stdio://'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
@@ -137,7 +137,7 @@ class AppServer extends EventEmitter {
 
   dispose() {
     this.disposed = true;
-    if (this.process) this.close(this.process, new Error('Codex 双会话已关闭。'));
+    if (this.process) this.close(this.process, new Error('Codex Split Chat 已关闭。'));
     this.removeAllListeners();
   }
 }

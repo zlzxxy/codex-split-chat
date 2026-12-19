@@ -13,6 +13,9 @@ const APPROVAL_COMMAND = 'item/commandExecution/requestApproval';
 const APPROVAL_FILE = 'item/fileChange/requestApproval';
 const APPROVAL_PERMISSIONS = 'item/permissions/requestApproval';
 const USER_INPUT = 'item/tool/requestUserInput';
+const PANE_IDS = ['codexDual.upper', 'codexDual.lower', 'codexDual.third', 'codexDual.fourth'];
+const VIEW_ID = 'codexDual.upper';
+const LAYOUT_KEY = 'codexDual.layout';
 const EFFORT_NAMES = {
   none: '无', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高'
 };
@@ -20,7 +23,7 @@ const EFFORT_NAMES = {
 async function findCodex() {
   const configured = vscode.workspace.getConfiguration('codexDual').get('executable', '').trim();
   if (configured) {
-    if (!path.isAbsolute(configured)) throw new Error('请在 Codex 双会话设置中填写 Codex 可执行文件的绝对路径。');
+    if (!path.isAbsolute(configured)) throw new Error('请在 Codex Split Chat 设置中填写 Codex 可执行文件的绝对路径。');
     await fs.access(configured);
     return { executable: configured };
   }
@@ -56,7 +59,6 @@ class ChatPane {
   constructor(controller, id) {
     this.controller = controller;
     this.id = id;
-    this.view = null;
     const saved = controller.context.workspaceState.get(id);
     const savedId = typeof saved === 'string' ? saved : saved?.threadId;
     this.thread = savedId ? { id: savedId, name: '上次打开的会话' } : null;
@@ -77,24 +79,11 @@ class ChatPane {
     this.ready = false;
   }
 
-  resolveWebviewView(view) {
-    this.view = view;
+  detach() {
     this.ready = false;
-    const base = this.controller.context.extensionUri;
-    const media = vscode.Uri.joinPath(base, 'media');
-    view.webview.options = { enableScripts: true, localResourceRoots: [media] };
-    const listener = view.webview.onDidReceiveMessage((message) => {
-      void this.onMessage(message).catch((error) => this.showError(error));
-    });
-    const dispose = view.onDidDispose(() => {
-      listener.dispose();
-      dispose.dispose();
-      if (this.view === view) {
-        this.view = null;
-        this.ready = false;
-      }
-    });
-    view.webview.html = viewHtml(view.webview, media);
+    this.composerOptions = null;
+    clearTimeout(this.frame);
+    this.frame = null;
   }
 
   get idOfThread() {
@@ -162,7 +151,7 @@ class ChatPane {
   }
 
   async select(thread) {
-    if (thread && this.controller.other(this).idOfThread === thread.id) {
+    if (thread && this.controller.otherThreadIds(this).includes(thread.id)) {
       throw new Error('另一面板已打开这段会话，请选择另一段。');
     }
     if (thread && this.idOfThread === thread.id) return this.refresh();
@@ -496,7 +485,7 @@ class ChatPane {
   }
 
   post(message) {
-    if (this.ready && this.view) void this.view.webview.postMessage(message);
+    if (this.ready) this.controller.post({ ...message, paneId: this.id });
   }
 
   update() {
@@ -536,13 +525,19 @@ class Sidebar {
     this.context = context;
     this.output = vscode.window.createOutputChannel('Codex Split Chat');
     this.server = new AppServer(findCodex, this.output);
-    this.panes = [new ChatPane(this, 'codexDual.upper'), new ChatPane(this, 'codexDual.lower')];
+    this.panes = new Map(PANE_IDS.map((id) => [id, new ChatPane(this, id)]));
+    const saved = context.workspaceState.get(LAYOUT_KEY);
+    const open = Array.isArray(saved?.open) ? [...new Set(saved.open.filter((id) => this.panes.has(id)))] : [];
+    this.open = open.length ? open : PANE_IDS.slice(0, 2);
+    this.direction = saved?.direction === 'horizontal' ? 'horizontal' : 'vertical';
+    this.view = null;
+    this.ready = false;
     this.server.on('notification', ({ method, params = {} }) => {
-      const pane = this.panes.find((candidate) => params.threadId && candidate.idOfThread === params.threadId);
+      const pane = this.paneForThread(params.threadId);
       pane?.onNotification(method, params);
     });
     this.server.on('serverRequest', (message, child) => {
-      const pane = this.panes.find((candidate) => message.params?.threadId && candidate.idOfThread === message.params.threadId);
+      const pane = this.paneForThread(message.params?.threadId);
       if (!pane?.addRequest(message, child)) {
         this.server.answer(child, message.id, null, { code: -32601, message: 'This client does not handle the request.' });
       }
@@ -550,8 +545,86 @@ class Sidebar {
     this.server.on('disconnect', (error) => this.panes.forEach((pane) => pane.disconnected(error)));
   }
 
-  other(pane) {
-    return this.panes.find((candidate) => candidate !== pane);
+  resolveWebviewView(view) {
+    this.view = view;
+    this.ready = false;
+    this.panes.forEach((pane) => pane.detach());
+    const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
+    view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+    const listener = view.webview.onDidReceiveMessage((message) => {
+      if (this.view !== view) return;
+      const pane = this.panes.get(message?.paneId);
+      void this.onMessage(message, pane).catch((error) => {
+        if (pane) pane.showError(error);
+        else this.output.appendLine(error.message || String(error));
+      });
+    });
+    const dispose = view.onDidDispose(() => {
+      listener.dispose();
+      dispose.dispose();
+      if (this.view !== view) return;
+      this.view = null;
+      this.ready = false;
+      this.panes.forEach((pane) => pane.detach());
+    });
+    view.webview.html = viewHtml(view.webview, media);
+  }
+
+  async onMessage(message, pane) {
+    switch (message?.type) {
+      case 'layoutReady':
+        this.ready = true;
+        this.publishLayout();
+        break;
+      case 'layoutDirection':
+        if (message.direction !== 'horizontal' && message.direction !== 'vertical') return;
+        this.direction = message.direction;
+        await this.saveLayout();
+        break;
+      case 'addPane': {
+        const id = PANE_IDS.find((candidate) => !this.open.includes(candidate));
+        if (!id) return;
+        const added = this.panes.get(id);
+        this.open.push(id);
+        if (this.otherThreadIds(added).includes(added.idOfThread)) await added.select(null);
+        await this.saveLayout();
+        break;
+      }
+      case 'closePane':
+        if (!pane || this.open.length === 1 || !this.open.includes(pane.id) || pane.run || pane.loading || pane.picking) return;
+        pane.detach();
+        this.open = this.open.filter((id) => id !== pane.id);
+        if (pane.resumed) {
+          pane.resumed = false;
+          void this.server.request('thread/unsubscribe', { threadId: pane.idOfThread }).catch(() => {});
+        }
+        await this.saveLayout();
+        break;
+      default:
+        if (pane && this.open.includes(pane.id)) await pane.onMessage(message);
+    }
+  }
+
+  post(message) {
+    if (this.ready && this.view) void this.view.webview.postMessage(message);
+  }
+
+  publishLayout() {
+    this.post({ type: 'layout', open: [...this.open], direction: this.direction, limit: PANE_IDS.length });
+  }
+
+  saveLayout() {
+    this.publishLayout();
+    return this.context.workspaceState.update(LAYOUT_KEY, { open: [...this.open], direction: this.direction });
+  }
+
+  paneForThread(threadId) {
+    if (!threadId) return undefined;
+    return this.open.map((id) => this.panes.get(id)).find((pane) => pane.idOfThread === threadId);
+  }
+
+  otherThreadIds(pane) {
+    return this.open.filter((id) => id !== pane.id).map((id) => this.panes.get(id).idOfThread).filter(Boolean);
   }
 
   async listModels() {
@@ -567,7 +640,7 @@ class Sidebar {
 
   async pickThread(pane) {
     const folders = workspaces();
-    const excluded = this.other(pane).idOfThread;
+    const excluded = this.otherThreadIds(pane);
     let local = folders.length > 0;
     let cursor;
     let displayed = [];
@@ -577,11 +650,11 @@ class Sidebar {
         cursor,
         sortKey: 'updated_at',
         cwd: local ? folders : undefined,
-        excludedThreadIds: excluded ? [excluded] : undefined,
+        excludedThreadIds: excluded.length ? excluded : undefined,
         sourceKinds: ALL_SOURCES,
         modelProviders: []
       });
-      displayed = [...displayed, ...page.data.filter((thread) => thread.id !== excluded)];
+      displayed = [...displayed, ...page.data.filter((thread) => !excluded.includes(thread.id))];
       const items = displayed.map((thread) => ({
         label: threadTitle(thread),
         description: thread.id === pane.idOfThread ? '当前会话' : undefined,
@@ -592,7 +665,7 @@ class Sidebar {
       if (page.nextCursor) items.push({ label: '加载更多会话', action: 'more', alwaysShow: true });
       if (!displayed.length) items.push({ label: '此范围没有本地会话', action: 'close', alwaysShow: true });
       const picked = await vscode.window.showQuickPick(items, {
-        title: pane.id.endsWith('upper') ? '选择上方会话' : '选择下方会话',
+        title: `为面板 ${this.open.indexOf(pane.id) + 1} 选择会话`,
         placeHolder: local ? '当前工作区 · 输入标题或路径筛选' : '全部本地会话 · 输入标题或路径筛选',
         matchOnDescription: true,
         matchOnDetail: true
@@ -612,13 +685,14 @@ class Sidebar {
   dispose() {
     this.server.dispose();
     this.output.dispose();
-    for (const pane of this.panes) clearTimeout(pane.frame);
+    this.panes.forEach((pane) => pane.detach());
   }
 }
 
 function viewHtml(webview, media) {
   const nonce = randomBytes(16).toString('base64');
   const styles = webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.css'));
+  const paneScript = webview.asWebviewUri(vscode.Uri.joinPath(media, 'pane.js'));
   const script = webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.js'));
   return `<!doctype html>
 <html lang="zh-CN">
@@ -630,38 +704,49 @@ function viewHtml(webview, media) {
   <title>Codex Split Chat</title>
 </head>
 <body>
-  <header class="toolbar">
-    <button class="thread-button" id="choose" type="button" title="选择已有会话"><span id="title">选择会话</span><span aria-hidden="true">⌄</span></button>
-    <button class="icon-button" id="refresh" type="button" aria-label="刷新历史" title="刷新历史" hidden>↻</button>
-    <button class="icon-button" id="new" type="button" aria-label="新建会话" title="新建会话">＋</button>
-  </header>
-  <section id="transcript" tabindex="0" aria-label="聊天记录">
-    <button class="older" id="older" type="button" hidden>加载更早的消息</button>
-    <p class="empty" id="empty">选择一段已有会话，或输入消息开始聊天。</p>
-    <div id="messages"></div>
-  </section>
-  <div class="footer">
-    <div id="notice" role="status" hidden></div>
-    <div id="requests"></div>
-    <form id="composer">
-      <div class="compose-location" id="compose-location" hidden>
-        <span id="location-label"></span>
-      </div>
-      <label class="sr-only" for="prompt">消息</label>
-      <textarea id="prompt" rows="2" placeholder="输入消息…" spellcheck="false"></textarea>
-      <div id="compose-options" hidden>
-        <button class="option-button" id="model" type="button" title="选择模型"
-          aria-haspopup="menu" aria-controls="composer-menu" aria-expanded="false">模型 · 默认</button>
-        <button class="option-button" id="effort" type="button" title="选择推理强度"
-          aria-haspopup="menu" aria-controls="composer-menu" aria-expanded="false">推理 · 默认</button>
-      </div>
-      <div class="compose-actions">
-        <button class="primary" id="send" type="submit" disabled>发送</button>
-        <button class="secondary" id="stop" type="button" hidden>停止</button>
-      </div>
-    </form>
+  <div class="layout-toolbar">
+    <div class="layout-buttons" role="group" aria-label="排列方向">
+      <button id="vertical" class="secondary" type="button" title="上下排列" aria-pressed="true">竖排</button>
+      <button id="horizontal" class="secondary" type="button" title="左右排列" aria-pressed="false">横排</button>
+    </div>
+    <button id="add-pane" class="secondary" type="button" disabled>＋ 添加面板</button>
   </div>
-  <div id="composer-menu" role="menu" tabindex="-1" hidden></div>
+  <main class="pane-layout" id="panes" data-direction="vertical" aria-label="会话面板"></main>
+  <template id="pane-template">
+    <section class="chat-pane">
+      <header class="toolbar">
+        <button class="thread-button" data-part="choose" type="button" title="选择已有会话"><span data-part="title">选择会话</span><span aria-hidden="true">⌄</span></button>
+        <button class="icon-button" data-part="refresh" type="button" aria-label="刷新历史" title="刷新历史" hidden>↻</button>
+        <button class="icon-button" data-part="new" type="button" aria-label="新建会话" title="新建会话">＋</button>
+        <button class="icon-button" data-part="close" type="button" aria-label="关闭面板" title="关闭面板">×</button>
+      </header>
+      <section data-part="transcript" tabindex="0" aria-label="聊天记录">
+        <button class="older" data-part="older" type="button" hidden>加载更早的消息</button>
+        <p class="empty" data-part="empty">选择一段已有会话，或输入消息开始聊天。</p>
+        <div data-part="messages"></div>
+      </section>
+      <div class="footer">
+        <div data-part="notice" role="status" hidden></div>
+        <div data-part="requests"></div>
+        <form data-part="composer">
+          <div class="compose-location" data-part="compose-location" hidden><span data-part="location-label"></span></div>
+          <textarea data-part="prompt" aria-label="消息" rows="2" placeholder="输入消息…" spellcheck="false"></textarea>
+          <div data-part="compose-options" hidden>
+            <button class="option-button" data-part="model" type="button" title="选择模型"
+              aria-haspopup="menu" aria-expanded="false">模型 · 默认</button>
+            <button class="option-button" data-part="effort" type="button" title="选择推理强度"
+              aria-haspopup="menu" aria-expanded="false">推理 · 默认</button>
+          </div>
+          <div class="compose-actions">
+            <button class="primary" data-part="send" type="submit" disabled>发送</button>
+            <button class="secondary" data-part="stop" type="button" hidden>停止</button>
+          </div>
+        </form>
+      </div>
+      <div data-part="composer-menu" role="menu" tabindex="-1" hidden></div>
+    </section>
+  </template>
+  <script nonce="${nonce}" src="${paneScript}"></script>
   <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;
@@ -670,13 +755,11 @@ function viewHtml(webview, media) {
 function activate(context) {
   const sidebar = new Sidebar(context);
   context.subscriptions.push(sidebar);
-  for (const pane of sidebar.panes) {
-    context.subscriptions.push(vscode.window.registerWebviewViewProvider(pane.id, pane, {
-      webviewOptions: { retainContextWhenHidden: true }
-    }));
-  }
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider(VIEW_ID, sidebar, {
+    webviewOptions: { retainContextWhenHidden: true }
+  }));
   context.subscriptions.push(vscode.commands.registerCommand('codexDual.open', () => {
-    return vscode.commands.executeCommand('codexDual.upper.focus');
+    return vscode.commands.executeCommand(`${VIEW_ID}.focus`);
   }));
 }
 

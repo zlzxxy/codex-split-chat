@@ -6,7 +6,7 @@ const { AppServer } = require('../src/app-server');
 
 const nextEvents = new Map();
 const providers = new Map();
-const picked = ['first', 'second'];
+const picked = ['first', 'second', 'third', 'fourth'];
 const stored = new Map();
 const backendCalls = [];
 const model = {
@@ -19,7 +19,9 @@ const model = {
 const alternate = { model: 'fixture-fast', displayName: 'Fixture Fast', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] };
 const threads = [
   { id: 'first', name: 'Upper Original', cwd: 'C:\\demo' },
-  { id: 'second', name: 'Lower Original', cwd: 'C:\\demo' }
+  { id: 'second', name: 'Lower Original', cwd: 'C:\\demo' },
+  { id: 'third', name: 'Third Original', cwd: 'C:\\demo' },
+  { id: 'fourth', name: 'Fourth Original', cwd: 'C:\\demo' }
 ];
 const api = {
   Uri: { joinPath: join },
@@ -30,7 +32,7 @@ const api = {
     createOutputChannel: () => ({ dispose() {} }),
     registerWebviewViewProvider: (id, pane) => { providers.set(id, pane); },
     showQuickPick: async (items, settings) => {
-      assert.match(settings.title, /^选择[上下]方会话$/, 'Only session selection should use a window-level picker');
+      assert.match(settings.title, /^为面板 [1-4] 选择会话$/, 'Only session selection should use a window-level picker');
       const id = picked.shift();
       assert(items.some((item) => item.thread?.id === id));
       if (id === 'second') assert(!items.some((item) => item.thread?.id === 'first'));
@@ -46,7 +48,8 @@ AppServer.prototype.request = async function (method, params) {
   backendCalls.push([method, params]);
   const thread = threads.find(({ id }) => id === params.threadId);
   switch (method) {
-    case 'thread/list': return { data: threads };
+    case 'thread/list': return { data: threads.filter(({ id }) => !params.excludedThreadIds?.includes(id)) };
+    case 'thread/unsubscribe': return {};
     case 'model/list': return { data: [model, alternate] };
     case 'thread/start': {
       const created = { id: 'draft-thread', model: params.model, cwd: params.cwd };
@@ -75,43 +78,69 @@ AppServer.prototype.request = async function (method, params) {
   }
 };
 
-function webview(id) {
+function webview() {
   let handler;
-  let lastView;
-  let composerOptions;
-  const pane = providers.get(id);
-  pane.resolveWebviewView({
+  let layout;
+  const rendered = new Map();
+  const options = new Map();
+  providers.get('codexDual.upper').resolveWebviewView({
     webview: {
       asWebviewUri: (uri) => uri,
       onDidReceiveMessage: (listener) => { handler = listener; return { dispose() {} }; },
       postMessage: (message) => {
-        if (message.type === 'render') lastView = message;
-        if (message.type === 'composerOptions') composerOptions = message;
+        if (message.type === 'layout') layout = message;
+        if (message.type === 'render') rendered.set(message.paneId, message);
+        if (message.type === 'composerOptions') options.set(message.paneId, message);
         return true;
       }
     },
     onDidDispose: () => ({ dispose() {} })
   });
-  return { post: (message) => handler(message), render: () => lastView, options: () => composerOptions };
+  return {
+    post: (message) => handler(message),
+    layout: () => layout,
+    pane: (id) => ({
+      post: (message) => handler({ ...message, paneId: id }),
+      render: () => rendered.get(id),
+      options: () => options.get(id)
+    })
+  };
 }
 
 async function main() {
-  activate({
+  const subscriptions = [];
+  const context = {
     extensionUri: join(__dirname, '..'),
-    subscriptions: [],
+    subscriptions,
     workspaceState: {
       get: (key) => stored.get(key),
       update: async (key, value) => { stored.set(key, value); }
     }
-  });
-  const upper = webview('codexDual.upper');
-  const lower = webview('codexDual.lower');
+  };
+  activate(context);
+  const firstTwo = ['codexDual.upper', 'codexDual.lower'];
+  const allFour = [...firstTwo, 'codexDual.third', 'codexDual.fourth'];
+  const board = webview();
+  board.post({ type: 'layoutReady' });
+  assert.deepEqual(board.layout().open, firstTwo);
+  assert.equal(board.layout().direction, 'vertical');
+  for (let i = 0; i < 3; i++) board.post({ type: 'addPane' });
+  assert.deepEqual(board.layout().open, allFour);
+  const [upper, lower, third, fourth] = allFour.map(board.pane);
   upper.post({ type: 'ready' });
   lower.post({ type: 'ready' });
   upper.post({ type: 'choose' });
   await wait(65);
   lower.post({ type: 'choose' });
   await wait(65);
+  third.post({ type: 'ready' });
+  fourth.post({ type: 'ready' });
+  third.post({ type: 'choose' });
+  await wait(65);
+  fourth.post({ type: 'choose' });
+  await wait(65);
+  assert.deepEqual(backendCalls.filter(([method]) => method === 'thread/list').at(-1)[1].excludedThreadIds,
+    ['first', 'second', 'third']);
   assert.equal(upper.render().title, 'Upper Original');
   assert.equal(lower.render().title, 'Lower Original');
   assert.equal(upper.render().items[0].text, 'Upper Original');
@@ -119,22 +148,31 @@ async function main() {
   assert(!backendCalls.some(([method]) => method === 'thread/resume'));
   upper.post({ type: 'send', text: 'upper prompt' });
   lower.post({ type: 'send', text: 'lower prompt' });
+  third.post({ type: 'send', text: 'third prompt' });
+  fourth.post({ type: 'send', text: 'fourth prompt' });
   await wait(65);
-  assert.equal(upper.render().running, true);
-  assert.equal(lower.render().running, true);
+  assert([upper, lower, third, fourth].every((pane) => pane.render().running));
+  board.post({ type: 'layoutDirection', direction: 'horizontal' });
+  assert.equal(board.layout().direction, 'horizontal');
+  fourth.post({ type: 'closePane' });
+  assert.deepEqual(board.layout().open, allFour);
   nextEvents.get('second')();
   await wait(65);
   assert.equal(upper.render().running, true);
   assert.equal(lower.render().running, false);
   nextEvents.get('first')();
+  nextEvents.get('third')();
+  nextEvents.get('fourth')();
   await wait(65);
   assert.deepEqual(upper.render().items.map(({ text }) => text), ['Upper Original', 'stream-first']);
   assert.deepEqual(lower.render().items.map(({ text }) => text), ['Lower Original', 'stream-second']);
+  assert.deepEqual(third.render().items.map(({ text }) => text), ['Third Original', 'stream-third']);
+  assert.deepEqual(fourth.render().items.map(({ text }) => text), ['Fourth Original', 'stream-fourth']);
   assert.equal(stored.get('codexDual.upper'), 'first');
   assert.equal(stored.get('codexDual.lower'), 'second');
   assert.deepEqual(backendCalls.filter(([method]) => method === 'turn/start').map(([, params]) => {
     return [params.threadId, params.input[0].text];
-  }), [['first', 'upper prompt'], ['second', 'lower prompt']]);
+  }), [['first', 'upper prompt'], ['second', 'lower prompt'], ['third', 'third prompt'], ['fourth', 'fourth prompt']]);
   assert.equal(upper.render().composer, null);
   assert.equal(lower.render().composer, null);
   upper.post({ type: 'new' });
@@ -174,7 +212,20 @@ async function main() {
   assert.equal(turn[1].effort, 'high');
   assert.equal(stored.get('codexDual.upper').composer.model, model.model);
   assert.deepEqual(lower.render().items.map(({ text }) => text), ['Lower Original', 'stream-second']);
-  console.log('通过：模型和推理强度正确传入新会话，上下两个面板的消息与历史各自独立。');
+  for (const pane of [fourth, third, lower, upper]) pane.post({ type: 'closePane' });
+  assert.deepEqual(board.layout().open, ['codexDual.upper']);
+  board.post({ type: 'addPane' });
+  assert.deepEqual(board.layout().open, firstTwo);
+  lower.post({ type: 'ready' });
+  await wait(65);
+  assert.equal(lower.render().title, 'Lower Original');
+  subscriptions[0].dispose();
+  activate(context);
+  const restored = webview();
+  restored.post({ type: 'layoutReady' });
+  assert.deepEqual(restored.layout().open, firstTwo);
+  assert.equal(restored.layout().direction, 'horizontal');
+  console.log('通过：支持一至四个面板、横竖排列与布局恢复，四个会话的消息及历史各自独立。');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

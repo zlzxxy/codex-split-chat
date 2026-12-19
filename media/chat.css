@@ -11,10 +11,44 @@ html, body { height: 100%; }
 
 body {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   margin: 0;
   padding: 0;
 }
+
+.layout-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--vscode-widget-border, transparent);
+}
+
+.layout-buttons { display: flex; gap: 4px; }
+.layout-buttons [aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.layout-buttons [aria-pressed="true"]:hover { background: var(--vscode-button-hoverBackground); }
+.pane-layout { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+.pane-layout[data-direction="horizontal"] { flex-direction: row; }
+
+.chat-pane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) fit-content(76%);
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 170px;
+  overflow: hidden;
+}
+
+.pane-layout[data-direction="horizontal"] > .chat-pane { min-width: 184px; min-height: 0; }
+.split-handle {
+  flex: 0 0 6px;
+  cursor: row-resize;
+  touch-action: none;
+  background: var(--vscode-widget-border, transparent);
+}
+.pane-layout[data-direction="horizontal"] > .split-handle { cursor: col-resize; }
+.split-handle:hover, .split-handle:focus-visible, .split-handle.dragging { background: var(--vscode-focusBorder); }
 
 button, textarea, input, select { font: inherit; }
 button { color: inherit; cursor: pointer; }
@@ -56,10 +90,10 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
   background: var(--vscode-toolbar-hoverBackground);
 }
 
-#title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-part="title"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-button { width: 27px; height: 27px; padding: 0; font-size: 16px; }
 
-#transcript {
+[data-part="transcript"] {
   overflow: auto;
   min-height: 0;
   padding: 7px 9px 12px;
@@ -69,7 +103,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 
 .older { display: block; margin: 0 auto 8px; padding: 4px 7px; color: var(--vscode-textLink-foreground); }
 .empty { margin: 12px 2px; color: var(--vscode-descriptionForeground); font-size: .93em; line-height: 1.55; }
-#messages { display: flex; flex-direction: column; gap: 9px; }
+[data-part="messages"] { display: flex; flex-direction: column; gap: 9px; }
 
 .message {
   margin: 0 1px;
@@ -113,19 +147,19 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .activity summary, .request summary { cursor: pointer; }
 .error { color: var(--vscode-errorForeground); }
 
-.footer { padding: 0 8px 7px; }
-#notice { padding: 4px 3px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; white-space: pre-wrap; font-size: .88em; max-height: 65px; overflow: auto; }
-#notice.error { color: var(--vscode-errorForeground); }
-#requests { max-height: 11em; overflow: auto; }
+.footer { min-height: 0; overflow: auto; padding: 0 8px 7px; }
+[data-part="notice"] { padding: 4px 3px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; white-space: pre-wrap; font-size: .88em; max-height: 65px; overflow: auto; }
+[data-part="notice"].error { color: var(--vscode-errorForeground); }
+[data-part="requests"] { max-height: 11em; overflow: auto; }
 .request { border: 1px solid var(--vscode-widget-border, var(--vscode-input-border, transparent)); padding: 6px; margin: 3px 0; background: var(--vscode-editor-background); }
 .request pre { max-height: 9em; overflow: auto; }
 .question { display: grid; gap: 4px; margin: 6px 0; }
 .question select, .question input { width: 100%; }
 .request-actions { display: flex; justify-content: flex-end; gap: 4px; }
 
-#composer { display: flex; align-items: flex-end; gap: 5px; padding-top: 3px; }
+[data-part="composer"] { display: flex; align-items: flex-end; gap: 5px; padding-top: 3px; }
 .compose-actions { display: flex; align-items: center; justify-content: flex-end; }
-#prompt, .question select, .question input {
+[data-part="prompt"], .question select, .question input {
   min-width: 0;
   padding: 5px 6px;
   color: var(--vscode-input-foreground);
@@ -134,9 +168,9 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   border-radius: 4px;
 }
 
-#prompt { flex: 1; resize: none; line-height: 1.45; }
+[data-part="prompt"] { flex: 1; resize: none; line-height: 1.45; }
 
-#composer.expanded {
+[data-part="composer"].expanded {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
@@ -158,8 +192,8 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   padding-inline: 2px;
 }
 
-#composer.expanded #prompt { grid-column: 1 / -1; width: 100%; }
-#compose-options { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+[data-part="composer"].expanded [data-part="prompt"] { grid-column: 1 / -1; width: 100%; }
+[data-part="compose-options"] { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 
 .option-button {
   min-width: 0;
@@ -176,7 +210,7 @@ pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .option-button:not(:disabled):hover { background: var(--vscode-toolbar-hoverBackground); }
 
-#composer-menu {
+[data-part="composer-menu"] {
   position: fixed;
   z-index: 3;
   overflow: auto;
