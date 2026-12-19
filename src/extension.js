@@ -60,7 +60,7 @@ class ChatPane {
     const saved = controller.context.workspaceState.get(id);
     const savedId = typeof saved === 'string' ? saved : saved?.threadId;
     this.thread = savedId ? { id: savedId, name: '上次打开的会话' } : null;
-    this.composer = saved?.composer || (savedId ? null : {});
+    this.composer = saved?.composer || {};
     this.draftCwd = saved?.cwd || workspaceForNewThread();
     this.items = [];
     this.rawItems = new Map();
@@ -212,7 +212,7 @@ class ChatPane {
     const unsubscribe = this.resumed;
     this.sessionOptions = null;
     this.thread = thread;
-    this.composer = thread ? null : {};
+    this.composer = {};
     if (!thread) this.draftCwd = workspaceForNewThread();
     this.resumed = false;
     this.loaded = false;
@@ -233,14 +233,14 @@ class ChatPane {
   }
 
   saveSelection() {
-    const value = this.composer
-      ? { threadId: this.idOfThread, composer: this.composer, cwd: this.thread?.cwd || this.draftCwd }
-      : this.idOfThread;
+    const value = this.thread && !this.composer.model && !this.composer.effort
+      ? this.idOfThread
+      : { threadId: this.idOfThread, composer: this.composer, cwd: this.thread?.cwd || this.draftCwd };
     return this.controller.context.workspaceState.update(this.id, value);
   }
 
   canConfigureComposer() {
-    return Boolean(this.composer && !this.run && !this.loading);
+    return !this.run && !this.loading;
   }
 
   async showComposerOptions(requestId, option) {
@@ -248,7 +248,7 @@ class ChatPane {
     this.composerOptions = request;
     const isCurrent = () => this.composerOptions === request && this.composer === request.composer && this.canConfigureComposer();
     try {
-      request.models = await this.controller.listModels();
+      request.models = await this.controller.listModels(this.thread?.modelProvider);
       if (!isCurrent()) return;
       if (!request.models.length) throw new Error('Codex 没有返回可用模型。');
       const rows = option === 'model'
@@ -259,7 +259,9 @@ class ChatPane {
       if (!isCurrent()) return;
       request.rows = [{
         value: '',
-        label: this.thread ? '沿用会话设置' : '沿用 Codex 默认设置'
+        label: option === 'effort' && request.composer.model
+          ? '使用所选模型的默认推理强度'
+          : this.thread ? '沿用会话设置' : '沿用 Codex 默认设置'
       }, ...rows];
       this.post({ type: 'composerOptions', requestId, option, rows: request.rows, selected: request.composer[option] || '' });
     } catch (error) {
@@ -289,7 +291,10 @@ class ChatPane {
         !request.rows.some((row) => row.value === message.value)) return;
     this.composerOptions = null;
     if (request.option === 'effort') {
-      this.composer = { ...this.composer, effort: message.value || undefined };
+      const selected = request.models.find((entry) => entry.model === this.composer.model);
+      const defaultEffort = selected?.defaultReasoningEffort;
+      const effort = message.value || (request.rows.some((row) => row.value === defaultEffort) ? defaultEffort : undefined);
+      this.composer = { ...this.composer, effort };
     } else {
       const selected = request.models.find((entry) => entry.model === message.value);
       if (selected) {
@@ -352,6 +357,7 @@ class ChatPane {
   async send(text) {
     const originalThread = this.idOfThread || '';
     const clientId = randomUUID();
+    const { model, effort } = this.composer;
     const run = { turnId: null, stopping: false };
     this.run = run;
     this.error = '';
@@ -361,7 +367,7 @@ class ChatPane {
       if (!this.thread) {
         const { thread } = await server.request('thread/start', {
           cwd: this.draftCwd,
-          model: this.composer?.model
+          model
         });
         if (this.run !== run) return;
         this.thread = thread;
@@ -378,13 +384,18 @@ class ChatPane {
         this.resumed = true;
       }
       this.update();
+      const thread = this.thread;
       const { turn } = await server.request('turn/start', {
-        threadId: this.thread.id,
+        threadId: thread.id,
         clientUserMessageId: clientId,
-        model: this.composer?.model,
-        effort: this.composer?.effort,
+        model,
+        effort,
         input: [{ type: 'text', text, text_elements: [] }]
       });
+      if (this.thread === thread) {
+        if (model) thread.model = model;
+        if (effort) thread.reasoningEffort = effort;
+      }
       this.post({ type: 'sent', threadId: originalThread });
       if (this.run !== run) return;
       run.turnId = turn.id;
@@ -549,6 +560,7 @@ class ChatPane {
       const requests = Array.from(this.requests.values(), ({ id, title, detail, questions, canAccept }) => {
         return { id, title, detail, questions, canAccept };
       });
+      const effort = this.composer.effort || this.thread?.reasoningEffort;
       this.post({
         type: 'render',
         threadId: this.idOfThread || '',
@@ -560,11 +572,10 @@ class ChatPane {
         loading: this.loading,
         running: Boolean(this.run),
         canStop: Boolean(this.run?.turnId && !this.run.stopping),
-        composer: this.composer && {
-          model: this.composer.modelLabel || this.composer.model || (this.thread ? '模型 · 沿用' : '模型 · 默认'),
-          effort: this.composer.effort
-            ? `推理 · ${EFFORT_NAMES[this.composer.effort] || this.composer.effort}`
-            : this.thread ? '推理 · 沿用' : '推理 · 默认',
+        composer: {
+          model: this.composer.modelLabel || this.composer.model || this.thread?.model ||
+            (this.thread ? '模型 · 沿用' : '模型 · 默认'),
+          effort: effort ? `推理 · ${EFFORT_NAMES[effort] || effort}` : this.thread ? '推理 · 沿用' : '推理 · 默认',
           location: this.thread?.cwd || this.draftCwd
         },
         requests
@@ -693,11 +704,11 @@ class Sidebar {
     return this.open.filter((id) => id !== pane.id).map((id) => this.panes.get(id).idOfThread).filter(Boolean);
   }
 
-  async listModels() {
+  async listModels(modelProvider) {
     const models = [];
     let cursor;
     do {
-      const page = await this.server.request('model/list', { limit: 50, cursor, includeHidden: false });
+      const page = await this.server.request('model/list', { limit: 50, cursor, includeHidden: false, modelProvider });
       models.push(...page.data.filter((entry) => !entry.hidden && entry.model));
       cursor = page.nextCursor;
     } while (cursor);

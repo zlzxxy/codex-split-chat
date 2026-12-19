@@ -15,9 +15,14 @@ const model = {
   defaultReasoningEffort: 'medium',
   supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }]
 };
-const alternate = { model: 'fixture-fast', displayName: 'Fixture Fast', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] };
+const alternate = {
+  model: 'fixture-fast',
+  displayName: 'Fixture Fast',
+  defaultReasoningEffort: 'low',
+  supportedReasoningEfforts: [{ reasoningEffort: 'low' }]
+};
 const threads = [
-  { id: 'first', name: 'Upper Original', cwd: 'C:\\demo' },
+  { id: 'first', name: 'Upper Original', cwd: 'C:\\demo', model: alternate.model, reasoningEffort: 'low', modelProvider: 'openai' },
   { id: 'second', name: 'Lower Original', cwd: 'C:\\demo' },
   { id: 'third', name: 'Third Original', cwd: 'C:\\demo' },
   { id: 'fourth', name: 'Fourth Original', cwd: 'C:\\demo' },
@@ -165,12 +170,36 @@ async function main() {
   assert.equal(upper.render().items[0].text, 'Upper Original');
   assert.equal(lower.render().items[0].text, 'Lower Original');
   assert(!backendCalls.some(([method]) => method === 'thread/resume'));
+  assert.equal(upper.render().composer.model, alternate.model);
+  assert.equal(upper.render().composer.effort, '推理 · 低');
+  assert.equal(lower.render().composer.model, '模型 · 沿用');
+  upper.post({ type: 'composerOptions', option: 'effort', requestId: 12 });
+  await wait(0);
+  assert.deepEqual(upper.options().rows.map(({ value }) => value), ['', 'low']);
+  assert.equal(backendCalls.filter(([method]) => method === 'model/list').at(-1)[1].modelProvider, 'openai');
+  upper.post({ type: 'composerOptions', option: 'model', requestId: 13 });
+  await wait(0);
+  upper.post({ type: 'setComposerOption', option: 'model', requestId: 13, value: model.model });
+  await wait(65);
+  assert.equal(upper.render().composer.model, model.displayName);
+  upper.post({ type: 'composerOptions', option: 'effort', requestId: 14 });
+  await wait(0);
+  assert.deepEqual(upper.options().rows.map(({ value }) => value), ['', 'medium', 'high']);
+  upper.post({ type: 'setComposerOption', option: 'effort', requestId: 14, value: 'high' });
+  await wait(65);
+  assert.equal(stored.get('codexDual.upper').threadId, 'first');
+  assert.equal(stored.get('codexDual.upper').composer.effort, 'high');
   upper.post({ type: 'send', text: 'upper prompt' });
   lower.post({ type: 'send', text: 'lower prompt' });
   third.post({ type: 'send', text: 'third prompt' });
   fourth.post({ type: 'send', text: 'fourth prompt' });
   await wait(65);
   assert([upper, lower, third, fourth].every((pane) => pane.render().running));
+  const existingTurn = backendCalls.find(([method, params]) => method === 'turn/start' && params.threadId === 'first')[1];
+  assert.equal(existingTurn.model, model.model);
+  assert.equal(existingTurn.effort, 'high');
+  assert(backendCalls.some(([method, params]) => method === 'thread/resume' && params.threadId === 'first'));
+  assert(!backendCalls.some(([method]) => method === 'thread/start'));
   board.post({ type: 'layoutDirection', direction: 'horizontal' });
   assert.equal(board.layout().direction, 'horizontal');
   board.post({ type: 'layoutDirection', direction: 'grid' });
@@ -190,13 +219,18 @@ async function main() {
   assert.deepEqual(lower.render().items.map(({ text }) => text), ['Lower Original', 'stream-second']);
   assert.deepEqual(third.render().items.map(({ text }) => text), ['Third Original', 'stream-third']);
   assert.deepEqual(fourth.render().items.map(({ text }) => text), ['Fourth Original', 'stream-fourth']);
-  assert.equal(stored.get('codexDual.upper'), 'first');
   assert.equal(stored.get('codexDual.lower'), 'second');
   assert.deepEqual(backendCalls.filter(([method]) => method === 'turn/start').map(([, params]) => {
     return [params.threadId, params.input[0].text];
   }), [['first', 'upper prompt'], ['second', 'lower prompt'], ['third', 'third prompt'], ['fourth', 'fourth prompt']]);
-  assert.equal(upper.render().composer, null);
-  assert.equal(lower.render().composer, null);
+  upper.post({ type: 'composerOptions', option: 'model', requestId: 15 });
+  await wait(0);
+  upper.post({ type: 'setComposerOption', option: 'model', requestId: 15, value: '' });
+  await wait(65);
+  assert.equal(stored.get('codexDual.upper'), 'first');
+  assert.equal(upper.render().composer.model, model.model);
+  assert.equal(upper.render().composer.effort, '推理 · 高');
+  assert.equal(lower.render().composer.model, '模型 · 沿用');
   upper.post({ type: 'new' });
   await wait(65);
   assert.equal(upper.render().composer.model, '模型 · 默认');
@@ -257,7 +291,7 @@ async function main() {
   assert.equal(restored.layout().direction, 'grid');
   restored.pane('codexDual.fourth').post({ type: 'closePane' });
   assert.equal(restored.layout().direction, 'vertical');
-  console.log('通过：就地选择会话支持范围切换和分页，四个面板的会话和布局各自独立。');
+  console.log('通过：在已有会话切换模型和推理强度时，消息继续发往同一会话。新会话和四面板布局也通过。');
 }
 
 async function selectSession(pane, requestId, threadId) {
