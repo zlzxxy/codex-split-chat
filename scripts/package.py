@@ -23,6 +23,8 @@ ET.SubElement(metadata, 'Identity', {
 ET.SubElement(metadata, 'DisplayName').text = manifest['displayName']
 ET.SubElement(metadata, 'Description', {'xml:space': 'preserve'}).text = manifest['description']
 ET.SubElement(metadata, 'Categories').text = ','.join(manifest['categories'])
+ET.SubElement(metadata, 'Tags').text = ','.join(manifest['keywords'])
+ET.SubElement(metadata, 'Icon').text = 'extension/' + manifest['icon']
 properties = ET.SubElement(metadata, 'Properties')
 ET.SubElement(properties, 'Property', {'Id': 'Microsoft.VisualStudio.Code.Engine', 'Value': manifest['engines']['vscode']})
 ET.SubElement(properties, 'Property', {'Id': 'Microsoft.VisualStudio.Code.ExtensionKind', 'Value': 'ui'})
@@ -32,6 +34,8 @@ ET.SubElement(vsix, 'Dependencies')
 assets = ET.SubElement(vsix, 'Assets')
 ET.SubElement(assets, 'Asset', {'Type': 'Microsoft.VisualStudio.Code.Manifest', 'Path': 'extension/package.json', 'Addressable': 'true'})
 ET.SubElement(assets, 'Asset', {'Type': 'Microsoft.VisualStudio.Services.Content.Details', 'Path': 'extension/README.md', 'Addressable': 'true'})
+ET.SubElement(assets, 'Asset', {'Type': 'Microsoft.VisualStudio.Services.Icons.Default', 'Path': 'extension/' + manifest['icon'], 'Addressable': 'true'})
+ET.SubElement(assets, 'Asset', {'Type': 'Microsoft.VisualStudio.Services.Content.Changelog', 'Path': 'extension/CHANGELOG.md', 'Addressable': 'true'})
 
 content_types = ET.Element('Types', {'xmlns': 'http://schemas.openxmlformats.org/package/2006/content-types'})
 for extension, mime in {
@@ -40,13 +44,13 @@ for extension, mime in {
 }.items():
     ET.SubElement(content_types, 'Default', {'Extension': extension, 'ContentType': mime})
 
-files = [ROOT / 'README.md', ROOT / 'package.json']
-files.extend(sorted((ROOT / 'docs' / 'images').glob('*.png')))
+files = [ROOT / 'CHANGELOG.md', ROOT / 'package.json']
 for folder in ('src', 'media'):
     files.extend(sorted(file for file in (ROOT / folder).iterdir() if file.is_file()))
 with ZipFile(destination, 'w', compression=ZIP_DEFLATED) as package:
     package.writestr('extension.vsixmanifest', ET.tostring(vsix, encoding='utf-8', xml_declaration=True))
     package.writestr('[Content_Types].xml', ET.tostring(content_types, encoding='utf-8', xml_declaration=True))
+    package.write(ROOT / manifest['vsce']['readmePath'], 'extension/README.md')
     for file in files:
         package.write(file, 'extension/' + file.relative_to(ROOT).as_posix())
 print(destination.name)

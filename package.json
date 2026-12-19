@@ -1,11 +1,16 @@
 {
-  "name": "codex-dual-sidebar",
+  "name": "codex-split-chat",
   "displayName": "Codex Split Chat",
-  "description": "在 VS Code 右侧栏打开最多四个独立的 Codex 会话，支持横排、竖排和 2×2 布局。",
-  "version": "0.3.6",
-  "publisher": "local-tools",
+  "description": "在 VS Code 右侧栏同时查看 1–4 个 Codex 会话。横排、竖排或 2×2 分屏，边看代码边对照方案、审查改动。",
+  "version": "0.3.7",
+  "publisher": "zlzxxy",
+  "icon": "media/icon.png",
+  "galleryBanner": { "color": "#11182e", "theme": "dark" },
   "engines": { "vscode": "^1.106.0" },
-  "categories": ["Other"],
+  "categories": ["AI", "Other"],
+  "keywords": ["codex", "chat", "split view", "sidebar", "multi-session", "分屏", "多会话"],
+  "files": ["src/**", "media/**", "CHANGELOG.md"],
+  "vsce": { "readmePath": "docs/marketplace.md" },
   "main": "./src/extension.js",
   "extensionKind": ["ui"],
   "activationEvents": ["onStartupFinished"],
@@ -16,6 +21,7 @@
     "type": "git",
     "url": "https://github.com/zlzxxy/codex-split-chat.git"
   },
+  "bugs": { "url": "https://github.com/zlzxxy/codex-split-chat/issues" },
   "capabilities": {
     "untrustedWorkspaces": { "supported": false },
     "virtualWorkspaces": false
