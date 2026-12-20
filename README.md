@@ -14,7 +14,9 @@
 2. 按 `Ctrl+Shift+P`，运行 **Codex Split Chat: 打开会话面板**。
 3. 点击「添加面板」，在各面板选择已有会话，或点「＋」开始新会话。打开四个面板后，可选择「2×2」。横排和竖排也可以调整分隔线。
 
-需要 VS Code 1.106 或更新版本，以及支持 App Server 会话接口的 Codex CLI。目前在 Windows 本地环境验证。扩展优先使用 OpenAI Codex 扩展随附的 CLI，也支持 PATH 中的独立 Codex CLI。需要手动指定路径时，可以设置 `codexDual.executable`。
+需要 VS Code 1.106 或更新版本，以及已登录、支持 App Server 的 Codex CLI。**只装了 Windows 版 Codex 桌面应用也可以用。** 从 0.3.9 起，如果桌面版通过 Windows 应用包安装并附带 CLI，就无须另装官方 VS Code 扩展。
+
+默认依次查找 OpenAI Codex 扩展、`PATH` 中的 CLI 和 Windows 桌面版自带的 CLI。在 VS Code 用户设置中填写 `codexDual.executable` 的绝对路径可覆盖自动选择。
 
 手动安装可在 [Releases](https://github.com/zlzxxy/codex-split-chat/releases) 下载 VSIX，再通过 VS Code「扩展 → … → 从 VSIX 安装」打开。市场版和早期 GitHub VSIX 的扩展 ID 不同。如果之前安装过 `local-tools.codex-dual-sidebar`，切换到市场版前先禁用旧版，以免两个版本同时注册会话面板。
 
@@ -49,6 +51,7 @@ Codex Split Chat 是独立的第三方扩展。会话由本机 Codex App Server 
 
 - **找不到会话。** 在会话菜单切换到「全部本地会话」，并检查当前运行的是 Windows 还是 WSL 里的 Codex。
 - **无法启动或发送。** 确认 Codex 已登录，在「视图 → 输出」选择 **Codex Split Chat** 查看提示。
+- **提示未找到 Codex CLI。** 检查 `codexDual.executable`，清空失效的手动路径，再运行「开发人员: 重新加载窗口」。如果 Windows 桌面版没有附带可用的 CLI，可安装 OpenAI 的 Codex 扩展，或手动指定 `codex.exe`。不要选择桌面端图形程序 `Codex.exe`，随附的 CLI 位于应用包的 `app\resources` 目录中。
 - **报告问题或提出建议。** 欢迎通过 [GitHub Issues](https://github.com/zlzxxy/codex-split-chat/issues/new/choose) 提交。附上版本、复现步骤和脱敏后的截图或日志，便于定位。
 
 ## 构建和测试

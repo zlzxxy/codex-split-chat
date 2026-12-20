@@ -1,9 +1,9 @@
 const vscode = require('vscode');
-const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { AppServer } = require('./app-server');
+const { resolveCodex, cliError } = require('./codex-executable');
 const { displayItem, loadHistory, threadTitle } = require('./history');
 const { resolveFileLink, formatEditorSelection } = require('./editor-context');
 const { describeFileChanges, FileDiffDocuments } = require('./file-diff');
@@ -20,27 +20,11 @@ const EFFORT_NAMES = {
   none: '无', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高'
 };
 
-async function findCodex() {
-  const configured = vscode.workspace.getConfiguration('codexDual').get('executable', '').trim();
-  if (configured) {
-    if (!path.isAbsolute(configured)) throw new Error('请在 Codex Split Chat 设置中填写 Codex 可执行文件的绝对路径。');
-    await fs.access(configured);
-    return { executable: configured };
-  }
-  const official = vscode.extensions.getExtension('openai.chatgpt');
-  const platform = { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform];
-  const architecture = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
-  if (official && platform && architecture) {
-    const filename = process.platform === 'win32' ? 'codex.exe' : 'codex';
-    const executable = path.join(official.extensionPath, 'bin', `${platform}-${architecture}`, filename);
-    try {
-      await fs.access(executable);
-      return { executable };
-    } catch {
-      // The standalone CLI on PATH is also supported.
-    }
-  }
-  return { executable: process.platform === 'win32' ? 'codex.exe' : 'codex' };
+function findCodex() {
+  return resolveCodex({
+    configured: vscode.workspace.getConfiguration('codexDual').get('executable', ''),
+    extensionPath: vscode.extensions.getExtension('openai.chatgpt')?.extensionPath
+  });
 }
 
 function workspaces() {
@@ -232,7 +216,7 @@ class ChatPane {
       }
       request.cursor = page.nextCursor;
     } catch (failure) {
-      error = failure.code === 'ENOENT' ? '未找到 Codex CLI。请检查扩展设置。' : failure.message || String(failure);
+      error = cliError(failure);
     } finally {
       request.loading = false;
     }
@@ -590,10 +574,7 @@ class ChatPane {
   }
 
   showError(error) {
-    this.error = error.message || String(error);
-    if (error.code === 'ENOENT') {
-      this.error = '未找到 Codex CLI。请安装官方 Codex 扩展，或在设置中填写 Codex 可执行文件路径。';
-    }
+    this.error = cliError(error);
     this.update();
   }
 

@@ -23,7 +23,9 @@
 
 ## 使用条件
 
-需要 VS Code 1.106 或更新版本，以及已登录、支持 App Server 的 Codex CLI。扩展优先使用 OpenAI Codex 扩展随附的 CLI，也可使用 PATH 中的 `codex`，或在设置中填写 `codexDual.executable` 的绝对路径。
+需要 VS Code 1.106 或更新版本，以及已登录、支持 App Server 的 Codex CLI。仅安装了 Windows 版 Codex 桌面应用的用户，如果应用包内附带 CLI，无须再装官方 VS Code 扩展。
+
+默认依次查找 OpenAI Codex 扩展、`PATH` 和 Windows 桌面版中的 CLI。可在「视图 → 输出 → Codex Split Chat」查看来源。手动指定时，请在用户设置 `codexDual.executable` 中填写 CLI 的绝对路径。清空此项即可恢复自动查找。
 
 Codex Split Chat 是独立的第三方扩展，通过本机 Codex App Server 读取未归档的本地会话，沿用 CLI 的登录与权限配置。目前已在 Windows 本地环境验证。Windows 和 WSL 的会话分别存储。
 

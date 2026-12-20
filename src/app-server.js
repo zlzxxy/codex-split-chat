@@ -43,8 +43,9 @@ class AppServer extends EventEmitter {
   }
 
   async start() {
-    const { executable, args = [] } = await this.findExecutable();
+    const { executable, args = [], source } = await this.findExecutable();
     if (this.disposed) throw new Error('Codex Split Chat 已关闭。');
+    if (source) this.output.appendLine(`Codex CLI 来源：${source}`);
     const child = spawn(executable, [...args, 'app-server', '--listen', 'stdio://'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
