@@ -6,6 +6,18 @@
 
 *图中是同一个搜索框需求的四段示例对话。想细看一段长回复？点面板右上角的「⤢」放大，再点「⤡」回到原来的布局。*
 
+## 使用条件
+
+在 **VS Code 1.106 或更高版本**中，以下三种方式任选一种。**官方 VS Code 扩展和桌面版无须同时安装。**
+
+- **用官方扩展**　在 VS Code 中安装 OpenAI 的 Codex 扩展并登录，即可使用它自带的命令行工具（CLI）。
+- **用 Windows 桌面版**　如果通过 Windows 应用包安装的 Codex 自带 CLI，登录后即可使用。Codex Split Chat 从 0.3.9 起支持自动识别。
+- **用独立 CLI**　安装支持 App Server 的 Codex CLI 并登录。将可执行文件加入 `PATH`，或在 VS Code 用户设置 `codexDual.executable` 中填写绝对路径。
+
+**桌面版可以完全退出。** Codex Split Chat 会直接调用本机 CLI 启动服务，桌面应用无须在后台运行。如果使用桌面版自带的 CLI，请保留桌面应用并保持登录。
+
+发送消息需要网络连接和可用的 Codex 额度。扩展沿用本机 CLI 的[登录方式](https://developers.openai.com/codex/auth/)。已通过 ChatGPT 登录的用户无须额外配置 API Key。
+
 ## 打开你的第一组分屏
 
 1. 用 VS Code 打开已信任的本地项目。按 `Ctrl+Shift+P`，运行 **Codex Split Chat: 打开会话面板**。
@@ -21,9 +33,7 @@
 
 每个面板都有自己的会话、草稿、模型和推理强度。回复和审批会回到发起任务的面板，你也可以单独停止其中一个任务。扩展会按工作区记住布局。
 
-## 使用条件
-
-需要 VS Code 1.106 或更新版本，以及已登录、支持 App Server 的 Codex CLI。仅安装了 Windows 版 Codex 桌面应用的用户，如果应用包内附带 CLI，无须再装官方 VS Code 扩展。
+## CLI 来源与会话范围
 
 默认依次查找 OpenAI Codex 扩展、`PATH` 和 Windows 桌面版中的 CLI。可在「视图 → 输出 → Codex Split Chat」查看来源。手动指定时，请在用户设置 `codexDual.executable` 中填写 CLI 的绝对路径。清空此项即可恢复自动查找。
 
