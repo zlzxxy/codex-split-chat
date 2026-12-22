@@ -52,3 +52,25 @@ test('non-Windows hosts retain native lookup without PowerShell', async () => {
   assert.equal((await resolveCodex({ ...options, extensionPath: '/ext' })).executable,
     '/ext/bin/macos-aarch64/codex');
 });
+
+test('WSL runs the workspace extension and uses native binaries in priority order', async () => {
+  assert.deepEqual(require('../package.json').extensionKind, ['workspace']);
+  const manual = '/home/dev/my tools/codex';
+  const cli = '/usr/local/bin/codex';
+  for (const [arch, target] of [['x64', 'x86_64'], ['arm64', 'aarch64']]) {
+    const bundled = '/remote/bin/linux-' + target + '/codex';
+    const options = {
+      platform: 'linux', wsl: true, arch, extensionPath: '/remote',
+      searchPath: ':.:relative:/usr/local/bin:/usr/bin',
+      exists: async name => [manual, cli, bundled, 'codex'].includes(name),
+      desktopRoot: () => assert.fail('WSL should not look up the Windows desktop app')
+    };
+    assert.equal((await resolveCodex({ ...options, configured: manual })).executable, manual);
+    assert.equal((await resolveCodex(options)).executable, bundled);
+    assert.deepEqual(await resolveCodex({ ...options, extensionPath: 'C:\\Windows' }), {
+      source: 'PATH', executable: cli
+    });
+    await assert.rejects(resolveCodex({ ...options, configured: '/mnt/c/tools/codex.exe', exists: async () => true }), /Linux CLI/);
+    await assert.rejects(resolveCodex({ ...options, exists: async () => false }), /WSL.*codexDual.executable/);
+  }
+});

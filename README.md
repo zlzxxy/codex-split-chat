@@ -10,7 +10,7 @@
 
 ## 使用条件
 
-在 **VS Code 1.106 或更高版本**中，以下三种方式任选一种。**官方 VS Code 扩展和桌面版无须同时安装。**
+需要 **VS Code 1.106 或更高版本**。使用 WSL 的用户请看下方的 [WSL 安装说明](#在-wsl-中使用)。在 Windows 本地窗口，以下三种方式任选一种，官方扩展和桌面版无须同时安装。
 
 - **用官方扩展**　在 VS Code 中安装 OpenAI 的 Codex 扩展并登录，即可使用它自带的命令行工具（CLI）。
 - **用 Windows 桌面版**　如果通过 Windows 应用包安装的 Codex 自带 CLI，登录后即可使用。Codex Split Chat 从 0.3.9 起支持自动识别。
@@ -19,6 +19,15 @@
 **桌面版可以完全退出。** Codex Split Chat 会直接调用本机 CLI 启动服务，桌面应用无须在后台运行。如果使用桌面版自带的 CLI，请保留桌面应用并保持登录。
 
 发送消息需要网络连接和可用的 Codex 额度。扩展沿用本机 CLI 的[登录方式](https://developers.openai.com/codex/auth/)。已通过 ChatGPT 登录的用户无须额外配置 API Key。
+
+## 在 WSL 中使用
+
+1. 在 Windows 的 VS Code 安装 [WSL 扩展](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-wsl)，运行 `WSL: Reopen Folder in WSL`，确认左下角显示目标发行版，如 `WSL: Ubuntu`。
+2. 在这个窗口按 `Ctrl+Shift+X`，搜索 `@id:zlzxxy.codex-split-chat`。选择「安装」或「在 WSL 中安装」。从 0.4.0 起无须修改 `remote.extensionKind`。
+3. 在同一发行版安装官方 Codex 扩展并登录，或安装支持 App Server 的 Linux 版 Codex CLI 并登录。若终端能运行 `codex` 而插件找不到，请把 `command -v codex` 返回的绝对路径填入 **WSL 远程设置** 的 `codexDual.executable`。
+4. 打开已信任的项目，运行「Codex Split Chat: 打开会话面板」。可在「视图 → 输出 → Codex Split Chat」确认运行环境和 CLI 来源。
+
+WSL 窗口使用当前发行版里的项目路径、登录和会话。「全部本地会话」只显示该环境里的记录。仅安装 Windows 桌面版无法提供 Linux CLI。若右侧仍是旧版，请先更新 Windows 端的扩展，再重载 WSL 窗口。
 
 ## 快速开始
 
@@ -42,6 +51,7 @@
 
 ## 功能
 
+- **保留阅读位置。** 添加、关闭面板时，其他会话会保留阅读位置。停在底部的面板继续显示最新消息。
 - **单面板放大。** 点击右上角的「⤢」看长回复，再点「⤡」回到原布局。其他会话可以继续运行。
 - **独立会话和草稿。** 分别选择已有会话、模型和推理强度。每个面板可独立发送或停止，回复和审批回到发起任务的面板。
 - **在按钮旁选会话。** 按标题和路径筛选已加载的记录，在当前工作区和全部本地会话间切换。长会话可逐页加载更早的消息。
@@ -53,7 +63,7 @@
 
 Codex Split Chat 是独立的第三方扩展。会话由本机 Codex App Server 提供。消息交给 Codex 处理，沿用本机 CLI 的登录和权限配置。Codex 要求确认命令或文件改动时，请求会显示在对应的面板里。
 
-当前适用范围为 Windows 本地、未归档的会话。输入框接收文字，历史图片显示为占位符。Windows 和 WSL 的会话存储各自独立。不同的会话可以同时运行，继续同一段会话时建议在一个客户端中发送消息。
+支持 Windows 本地和 WSL 中未归档的会话。输入框接收文字，历史图片显示为占位符。Windows 和 WSL 的会话存储各自独立。不同的会话可以同时运行，继续同一段会话时建议在一个客户端中发送消息。
 
 ## 问题和建议
 
@@ -71,6 +81,8 @@ Codex Split Chat 是独立的第三方扩展。会话由本机 Codex App Server 
 node --test
 python scripts/package.py
 ```
+
+浏览器滚动回归测试需要额外安装 Playwright，并将环境变量 `CODEX_SPLIT_CHAT_BROWSER` 指向 Chrome 或 Chromium 的可执行文件。未配置时 `node --test` 会跳过该项。
 
 安装包生成在 `dist/` 下。调试扩展时，可用 VS Code 启动扩展开发宿主。
 

@@ -29,7 +29,7 @@ ET.SubElement(metadata, 'Tags').text = ','.join(manifest['keywords'])
 ET.SubElement(metadata, 'Icon').text = 'extension/' + manifest['icon']
 properties = ET.SubElement(metadata, 'Properties')
 ET.SubElement(properties, 'Property', {'Id': 'Microsoft.VisualStudio.Code.Engine', 'Value': manifest['engines']['vscode']})
-ET.SubElement(properties, 'Property', {'Id': 'Microsoft.VisualStudio.Code.ExtensionKind', 'Value': 'ui'})
+ET.SubElement(properties, 'Property', {'Id': 'Microsoft.VisualStudio.Code.ExtensionKind', 'Value': ','.join(manifest['extensionKind'])})
 targets = ET.SubElement(vsix, 'Installation')
 ET.SubElement(targets, 'InstallationTarget', {'Id': 'Microsoft.VisualStudio.Code'})
 ET.SubElement(vsix, 'Dependencies')

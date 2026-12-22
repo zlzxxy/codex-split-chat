@@ -18,6 +18,16 @@ async function isFile(filename) {
   }
 }
 
+async function isExecutable(filename) {
+  if (!await isFile(filename)) return false;
+  try {
+    await fs.access(filename, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The MSIX installation path contains a version and changes on desktop updates.
 // Query the current user's registered package without crawling WindowsApps.
 async function windowsDesktopRoot() {
@@ -36,14 +46,16 @@ async function windowsDesktopRoot() {
 
 async function resolveCodex({
   configured = '', extensionPath, platform = process.platform, arch = process.arch,
-  searchPath = process.env.PATH || '', desktopRoot = windowsDesktopRoot, exists = isFile
+  wsl = false, searchPath = process.env.PATH || '', desktopRoot = windowsDesktopRoot,
+  exists = wsl ? isExecutable : isFile
 } = {}) {
   const windows = platform === 'win32';
   const paths = windows ? path.win32 : path.posix;
   const filename = windows ? 'codex.exe' : 'codex';
   const manual = configured.trim();
   if (manual) {
-    if (!paths.isAbsolute(manual) || !await exists(manual)) {
+    if (!paths.isAbsolute(manual) || (wsl && /\.exe$/i.test(manual)) || !await exists(manual)) {
+      if (wsl) throw new Error('请在 WSL 远程设置中将 codexDual.executable 设为可执行的 Linux CLI 绝对路径，或清空该设置以自动查找。');
       throw new Error('设置 codexDual.executable 指向的文件无效。请填写 Codex CLI 的绝对路径，或清空该设置以自动查找。');
     }
     return { executable: manual, source: '手动设置' };
@@ -51,18 +63,21 @@ async function resolveCodex({
 
   const os = { win32: 'windows', darwin: 'macos', linux: 'linux' }[platform];
   const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch];
-  if (extensionPath && os && cpu) {
+  if (extensionPath && paths.isAbsolute(extensionPath) && os && cpu) {
     const executable = paths.join(extensionPath, 'bin', os + '-' + cpu, filename);
     if (await exists(executable)) return { executable, source: 'OpenAI Codex 扩展' };
   }
-  if (!windows) return { executable: filename, source: 'PATH' };
+  if (!windows && !wsl) return { executable: filename, source: 'PATH' };
 
-  // Never pick up codex.exe from the working directory via a bare Windows spawn.
-  for (const entry of searchPath.split(';')) {
+  // Skip relative PATH entries so the workspace cannot supply its own CLI.
+  for (const entry of searchPath.split(paths.delimiter)) {
     const folder = entry.trim().replace(/^"(.*)"$/, '$1');
     if (!paths.isAbsolute(folder)) continue;
     const executable = paths.join(folder, filename);
     if (await exists(executable)) return { executable, source: 'PATH' };
+  }
+  if (wsl) {
+    throw new Error('未在 WSL 找到可执行的 Codex CLI。请在当前发行版安装官方 Codex 扩展并登录，或在远程设置 codexDual.executable 中指定 Linux CLI 的绝对路径。');
   }
 
   let root;

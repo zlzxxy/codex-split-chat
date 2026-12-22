@@ -22,6 +22,10 @@ function saveViewState() {
   vscode.setState({ panes: [...drafts].map(([id, entries]) => [id, [...entries]]), sizes });
 }
 
+function rememberReadingPositions() {
+  for (const { chat } of views.values()) chat.saveTranscriptScroll();
+}
+
 function applyPaneVisibility() {
   for (const [id, { chat, maximize }] of views) {
     const expanded = expandedPane?.id === id;
@@ -41,12 +45,14 @@ function expandPane(id) {
   if (id && (order.length < 2 || !views.has(id))) return;
   const previous = expandedPane;
   if (id === (previous?.id || null)) return;
+  rememberReadingPositions();
   expandedPane = id ? { id, left: previous?.left ?? layout.scrollLeft, top: previous?.top ?? layout.scrollTop } : null;
   applyPaneVisibility();
   if (!expandedPane && previous) layout.scrollTo(previous.left, previous.top);
 }
 
 function applyLayout({ open, direction, limit }) {
+  rememberReadingPositions();
   const previousDirection = layout.dataset.direction;
   layout.dataset.direction = direction;
   vertical.setAttribute('aria-pressed', String(direction === 'vertical'));
@@ -88,13 +94,16 @@ function applyLayout({ open, direction, limit }) {
     }
   }
   if (changed) {
-    const children = [];
-    for (const [index, id] of open.entries()) {
+    // Keep surviving panes mounted. Detaching a scroll container resets its scrollTop.
+    for (const handle of layout.querySelectorAll('.split-handle')) handle.remove();
+    let before = null;
+    for (const id of open) {
       const root = views.get(id).root;
-      if (index) children.push(createSeparator(views.get(open[index - 1]).root, root));
-      children.push(root);
+      const next = before ? before.nextElementSibling : layout.firstElementChild;
+      if (root !== next) layout.insertBefore(root, next);
+      if (before) layout.insertBefore(createSeparator(before, root), root);
+      before = root;
     }
-    layout.replaceChildren(...children);
     order = [...open];
   }
   for (const separator of layout.querySelectorAll('.split-handle')) {

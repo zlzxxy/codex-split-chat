@@ -1,19 +1,19 @@
 {
   "name": "codex-split-chat",
   "displayName": "Codex Split Chat",
-  "description": "在 VS Code 右侧栏同时查看 1–4 个 Codex 会话。横排、竖排或 2×2 分屏，边看代码边对照方案、审查改动。",
-  "version": "0.3.10",
+  "description": "在 VS Code 右侧栏同时查看 1–4 个 Codex 会话。支持 Windows 和 WSL，可横排、竖排或 2×2 分屏，边看代码边对照回复。",
+  "version": "0.4.0",
   "publisher": "zlzxxy",
   "license": "MIT",
   "icon": "media/icon.png",
   "galleryBanner": { "color": "#11182e", "theme": "dark" },
   "engines": { "vscode": "^1.106.0" },
   "categories": ["AI", "Other"],
-  "keywords": ["codex", "chat", "split view", "sidebar", "multi-session", "分屏", "多会话"],
+  "keywords": ["codex", "chat", "split view", "sidebar", "multi-session", "wsl", "分屏", "多会话"],
   "files": ["src/**", "media/**", "CHANGELOG.md", "LICENSE"],
   "vsce": { "readmePath": "docs/marketplace.md" },
   "main": "./src/extension.js",
-  "extensionKind": ["ui"],
+  "extensionKind": ["workspace"],
   "activationEvents": ["onStartupFinished"],
   "scripts": {
     "test": "node --test"
@@ -72,7 +72,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Codex CLI 可执行文件的绝对路径。留空时依次查找 OpenAI Codex 扩展、PATH 和 Windows 桌面版自带的 CLI。"
+          "description": "Codex CLI 的绝对路径。留空时查找当前环境的官方扩展和 PATH，Windows 还会查找桌面版。WSL 请在远程设置中填写 Linux 路径。"
         }
       }
     }

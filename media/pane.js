@@ -36,7 +36,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
   let nextMenuRequest = 0;
   let activeMenu = null;
   let canClose = false;
-  let hiddenScroll = null;
+  let savedScroll = null;
 
   refresh.addEventListener('click', () => post('refresh'));
   newChat.addEventListener('click', () => post('new'));
@@ -397,19 +397,42 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
 
   function setTemporarilyHidden(hidden) {
     if (hidden === root.hidden) return;
-    if (hidden) {
-      hiddenScroll = { top: transcript.scrollTop, atBottom: nearTranscriptBottom(), threadId: snapshot?.threadId };
-      closeComposerMenu(false);
-    }
+    if (hidden) closeComposerMenu(false);
     root.hidden = hidden;
   }
 
+  function saveTranscriptScroll() {
+    if (root.hidden || savedScroll || !transcript.clientHeight) return;
+    const top = transcript.scrollTop;
+    const atBottom = transcript.scrollHeight - transcript.clientHeight - top <= 1;
+    savedScroll = { top, atBottom, threadId: snapshot?.threadId };
+    if (atBottom || !top) return;
+
+    // A width change rewraps earlier text. Track the first visible line, not just pixels.
+    const box = transcript.getBoundingClientRect();
+    const caret = document.caretPositionFromPoint?.(box.left + 20, box.top + 5);
+    if (caret?.offsetNode.nodeType === Node.TEXT_NODE && messages.contains(caret.offsetNode)) {
+      const range = document.createRange();
+      range.setStart(caret.offsetNode, caret.offset);
+      range.collapse(true);
+      if (range.getClientRects().length) {
+        savedScroll.anchor = range;
+        savedScroll.offset = range.getBoundingClientRect().top - box.top;
+      }
+    }
+  }
+
   function restoreTranscriptScroll() {
-    if (root.hidden || !hiddenScroll) return;
-    const previous = hiddenScroll;
-    hiddenScroll = null;
-    transcript.scrollTop = previous.atBottom || previous.threadId !== snapshot?.threadId
-      ? transcript.scrollHeight : previous.top;
+    if (root.hidden || !savedScroll) return;
+    const { atBottom, threadId, anchor, offset, top } = savedScroll;
+    savedScroll = null;
+    if (atBottom || threadId !== snapshot?.threadId) {
+      transcript.scrollTop = transcript.scrollHeight;
+    } else if (anchor?.startContainer.nodeType === Node.TEXT_NODE && messages.contains(anchor.startContainer)) {
+      transcript.scrollTop += anchor.getBoundingClientRect().top - transcript.getBoundingClientRect().top - offset;
+    } else {
+      transcript.scrollTop = top;
+    }
   }
 
   function syncMessages(items) {
@@ -597,6 +620,7 @@ function mountChatPane(root, paneId, savedDrafts, saveViewState, post) {
   return {
     receive,
     setTemporarilyHidden,
+    saveTranscriptScroll,
     restoreTranscriptScroll,
     setCanClose(value) {
       canClose = value;

@@ -67,16 +67,23 @@ const api = {
     executeCommand: async (id, ...args) => { commandCalls.push([id, ...args]); }
   },
   window: {
-    createOutputChannel: () => ({ dispose() {} }),
+    createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
     registerWebviewViewProvider: (id, pane) => { providers.set(id, pane); },
     showTextDocument: async (document, options) => { shownFiles.push({ document, options }); },
     showQuickPick: () => { throw new Error('Session selection should stay in its pane'); }
   }
 };
-const load = Module._load;
-Module._load = function (id, ...args) { return id === 'vscode' ? api : load.call(this, id, ...args); };
-const { activate } = require('../src/extension');
-Module._load = load;
+function loadExtension() {
+  const load = Module._load;
+  Module._load = function (id, ...args) { return id === 'vscode' ? api : load.call(this, id, ...args); };
+  try {
+    delete require.cache[require.resolve('../src/extension')];
+    return require('../src/extension');
+  } finally {
+    Module._load = load;
+  }
+}
+const { activate } = loadExtension();
 AppServer.prototype.request = async function (method, params) {
   backendCalls.push([method, params]);
   const thread = threads.find(({ id }) => id === params.threadId);
@@ -374,7 +381,7 @@ async function main() {
   board.post({ type: 'addPane' });
   board.post({ type: 'layoutDirection', direction: 'vertical' });
   board.post({ type: 'layoutDirection', direction: 'grid' });
-  subscriptions[0].dispose();
+  subscriptions.splice(0).forEach(item => item?.dispose());
   activate(context);
   const restored = webview();
   restored.post({ type: 'layoutReady' });
@@ -382,6 +389,27 @@ async function main() {
   assert.equal(restored.layout().direction, 'grid');
   restored.pane('codexDual.fourth').post({ type: 'closePane' });
   assert.equal(restored.layout().direction, 'vertical');
+  subscriptions.splice(0).forEach(item => item?.dispose());
+  stored.clear();
+  stored.set(firstTwo[0], { cwd: 'C:\\demo' });
+  api.env.remoteName = 'wsl';
+  api.workspace.workspaceFolders = [
+    { uri: { scheme: 'vscode-remote', path: '/home/dev/项目' } },
+    { uri: { scheme: 'file', fsPath: '/home/dev/another' } }
+  ];
+  loadExtension().activate(context);
+  const linux = webview();
+  linux.post({ type: 'layoutReady' });
+  const pane = linux.pane(firstTwo[0]);
+  pane.post({ type: 'ready' });
+  pane.post({ type: 'sessionOptions', requestId: 21 });
+  await wait(0);
+  assert.deepEqual(backendCalls.filter(([method]) => method === 'thread/list').at(-1)[1].cwd,
+    ['/home/dev/项目', '/home/dev/another']);
+  pane.post({ type: 'send', text: 'new Linux thread' });
+  await wait(65);
+  assert.equal(backendCalls.filter(([method]) => method === 'thread/start').at(-1)[1].cwd, '/home/dev/项目');
+  subscriptions.splice(0).forEach(item => item?.dispose());
   console.log('通过：在已有会话切换模型和推理强度时，消息继续发往同一会话。新会话和四面板布局也通过。');
 }
 

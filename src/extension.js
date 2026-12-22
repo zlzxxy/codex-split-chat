@@ -20,23 +20,31 @@ const EFFORT_NAMES = {
   none: '无', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高'
 };
 
+const inWsl = vscode.env?.remoteName === 'wsl';
+
 function findCodex() {
   return resolveCodex({
+    wsl: inWsl,
     configured: vscode.workspace.getConfiguration('codexDual').get('executable', ''),
     extensionPath: vscode.extensions.getExtension('openai.chatgpt')?.extensionPath
   });
 }
 
+function folderPath(folder) {
+  const uri = folder?.uri;
+  if (uri?.scheme === 'file') return uri.fsPath;
+  if (inWsl && uri?.scheme === 'vscode-remote') return uri.path;
+}
+
 function workspaces() {
   const folders = vscode.workspace.workspaceFolders || [];
-  return folders.filter((folder) => folder.uri.scheme === 'file').map((folder) => folder.uri.fsPath);
+  return folders.map(folderPath).filter(Boolean);
 }
 
 function workspaceForNewThread() {
   const resource = vscode.window.activeTextEditor?.document.uri;
   const folder = resource && vscode.workspace.getWorkspaceFolder(resource);
-  if (folder?.uri.scheme === 'file') return folder.uri.fsPath;
-  return workspaces()[0] || os.homedir();
+  return folderPath(folder) || workspaces()[0] || os.homedir();
 }
 
 class ChatPane {
@@ -47,7 +55,7 @@ class ChatPane {
     const savedId = typeof saved === 'string' ? saved : saved?.threadId;
     this.thread = savedId ? { id: savedId, name: '上次打开的会话' } : null;
     this.composer = saved?.composer || {};
-    this.draftCwd = saved?.cwd || workspaceForNewThread();
+    this.draftCwd = saved?.cwd && (!inWsl || path.posix.isAbsolute(saved.cwd)) ? saved.cwd : workspaceForNewThread();
     this.items = [];
     this.rawItems = new Map();
     this.requests = new Map();
@@ -625,6 +633,7 @@ class Sidebar {
     this.context = context;
     this.fileDiffs = fileDiffs;
     this.output = vscode.window.createOutputChannel('Codex Split Chat');
+    if (inWsl) this.output.appendLine('运行环境：WSL。使用当前发行版的 Codex 登录和会话。');
     this.server = new AppServer(findCodex, this.output);
     this.panes = new Map(PANE_IDS.map((id) => [id, new ChatPane(this, id)]));
     const saved = context.workspaceState.get(LAYOUT_KEY);
